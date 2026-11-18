@@ -7,6 +7,21 @@ export type AiSource = 'main' | 'secondary';
 export type InjectionMode = 'prompt' | 'worldbook';
 export type SecondaryApiSource = 'profile' | 'custom';
 
+export interface OpeningMemory {
+  /** 开场白所在的聊天楼层，通常是 0 */
+  messageId: number;
+  swipeId: number;
+  /** 去掉 MNEME 块后的正文指纹 */
+  mesHash: string;
+  /** 原始开场白，最多 4000 字 */
+  text: string;
+  /** 副 API 提炼出的摘要；未提炼为 '' */
+  summary: string;
+  /** 对应的账本条目 id；未提炼为 null */
+  entryId: string | null;
+  capturedAt: number;
+}
+
 export interface MemoryEntry {
   id: string;
   messageId: number;
@@ -45,6 +60,11 @@ export interface BondEvent {
   messageId: number | null;
 }
 
+export interface BondHistoryNode {
+  id: string;
+  text: string;
+}
+
 export interface Bond {
   name: string;
   avatar?: string;
@@ -53,6 +73,8 @@ export interface Bond {
   impression: string;
   impressionOverride?: string;
   events: BondEvent[];
+  acquaintance?: string;
+  history?: BondHistoryNode[];
   updatedAt: number;
 }
 
@@ -93,6 +115,7 @@ export interface MnemeState {
   bonds: Record<string, Bond>;
   items: Item[];
   timeline: Timeline | null;
+  opening: OpeningMemory | null;
   config: { worldBooks: string[] };
   stats: { totalEntries: number; sealedVolumes: number };
 }

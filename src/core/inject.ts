@@ -1,6 +1,7 @@
 import type { MemoryEntry, MnemeSettings, MnemeState } from './types.ts';
-import { bondScore, bondTier } from './bonds.ts';
+import { bondAcquaintance, bondHistory, bondScore, bondTier } from './bonds.ts';
 import { buildDirectorText } from './timeline.ts';
+import { resolveOpeningText } from './opening.ts';
 import { defaultSummaryPrompt, resolvePromptText } from './presets.ts';
 
 export { defaultSummaryPrompt } from './presets.ts';
@@ -30,23 +31,33 @@ export function renderEntries(entries: MemoryEntry[], title: string): string {
   return `<Mneme·${title}>\n${entries.map(renderEntryLine).join('\n')}\n</Mneme·${title}>`;
 }
 
+export interface RecordInstructionOptions {
+  allowSeal?: boolean;
+}
+
 export function buildRecordInstruction(
   state: MnemeState,
   settings: MnemeSettings,
   promptText?: string,
+  options: RecordInstructionOptions = {},
 ): string {
+  const allowSeal = options.allowSeal !== false;
   const size = settings.volumeSize;
   const count = state.entries.length + 1;
-  const needSeal = count >= size;
+  const needSeal = allowSeal && count >= size;
   const staticPart = (promptText ?? resolvePromptText(settings, null)).trim() || defaultSummaryPrompt();
+
+  const sealLine = allowSeal
+    ? needSeal
+      ? `- 本条是本卷第 ${size} 条，必须同时输出 "seal":{"title":"卷名","timeRange":"本卷时间跨度","recap":"150-200字复盘"}。`
+      : `- 当前卷已有 ${count - 1}/${size} 条。`
+    : '- 本次是补录，不要输出 "seal" 字段，封卷由插件决定。';
 
   const dynamic = [
     state.timeline
       ? '- plot：仅在剧情节点推进时填写，advance 为已完成的节点 id，current 为进入的节点 id。'
       : '',
-    needSeal
-      ? `- 本条是本卷第 ${size} 条，必须同时输出 "seal":{"title":"卷名","timeRange":"本卷时间跨度","recap":"150-200字复盘"}。`
-      : `- 当前卷已有 ${count - 1}/${size} 条。`,
+    sealLine,
     settings.keepRecentTurns > 0
       ? '- 更早的原始对话可能已被省略；请以本账本中的摘要为准，不要声称用户没说过。'
       : '',
@@ -78,9 +89,13 @@ export function buildInjection(
 ): string {
   if (!state) return '';
 
+  const openingEntryId = state.opening?.entryId ?? '';
+  const openingText = resolveOpeningText(state);
+
   const permanent: MemoryEntry[] = [];
   const recent: MemoryEntry[] = [];
   for (const entry of state.entries) {
+    if (entry.id === openingEntryId) continue;
     if (entry.importance === 'permanent') permanent.push(entry);
     else recent.push(entry);
   }
@@ -90,6 +105,7 @@ export function buildInjection(
   const firstMajorVolume = state.stats.sealedVolumes - settings.majorRetentionVolumes + 1;
   for (const volume of state.volumes) {
     for (const entry of volume.entries) {
+      if (entry.id === openingEntryId) continue;
       if (entry.importance === 'permanent') archivedPermanent.push(entry);
       else if (entry.importance === 'major' && volume.index >= firstMajorVolume) {
         archivedMajor.push(entry);
@@ -98,6 +114,12 @@ export function buildInjection(
   }
 
   const sections: Section[] = [
+    {
+      key: 'opening',
+      text: openingText ? `<Mneme·开场>\n${openingText}\n</Mneme·开场>` : '',
+      priority: 100,
+      required: true,
+    },
     {
       key: 'director',
       text: buildDirectorText(state.timeline, settings.directorView),
@@ -157,6 +179,31 @@ export function buildInjection(
     required: false,
   });
 
+  const acquaintanceLines = Object.values(state.bonds)
+    .map((bond) => {
+      const narrative = bondAcquaintance(bond).slice(0, 300);
+      const nodes = bondHistory(bond)
+        .slice(0, 5)
+        .map((node) => node.text.trim().slice(0, 80));
+      if (!narrative && nodes.length === 0) return '';
+      return [
+        `${bond.name}：${narrative}`,
+        nodes.length ? `关键节点：${nodes.join('；')}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+    })
+    .filter(Boolean);
+
+  sections.push({
+    key: 'acquaintance',
+    text: acquaintanceLines.length
+      ? `<Mneme·相处经历>\n${acquaintanceLines.join('\n')}\n</Mneme·相处经历>`
+      : '',
+    priority: 78,
+    required: false,
+  });
+
   const itemLines = state.items
     .filter((item) => item.status === 'held')
     .map((item) => `${item.name}（来源：${item.source || '未知'}；作用：${item.effect || '未知'}）`);
@@ -203,12 +250,14 @@ export function buildInjection(
     .join('\n');
 
   return [
+    byKey.get('opening')?.text,
     byKey.get('director')?.text,
     byKey.get('permanent')?.text,
     recentText ? `<Mneme·近期记忆>\n${recentText}\n</Mneme·近期记忆>` : '',
     byKey.get('major')?.text,
     byKey.get('volumes')?.text,
     byKey.get('bonds')?.text,
+    byKey.get('acquaintance')?.text,
     byKey.get('items')?.text,
     byKey.get('instruction')?.text,
   ]

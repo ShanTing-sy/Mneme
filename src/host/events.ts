@@ -2,7 +2,8 @@ import type { Delta } from '../core/types.ts';
 import { parseDelta } from '../core/parse.ts';
 import { stripDelta } from '../core/strip.ts';
 import { hashText } from '../core/hash.ts';
-import { applyDelta } from '../core/reduce.ts';
+import { applyDelta, removeEntry } from '../core/reduce.ts';
+import { captureOpening } from '../core/opening.ts';
 import { reconcileState } from '../core/reconcile.ts';
 import { buildInjection } from '../core/inject.ts';
 import { stripPromptDeltas, trimGenerateData } from '../core/trim-context.ts';
@@ -14,6 +15,11 @@ import { hasUsableSecondaryApi, shouldIncludeInstruction } from '../core/presets
 import { panelState } from '../ui/panel-state.ts';
 import { setWandDot } from './wand.ts';
 import { scheduleInitParse } from './init-parse.ts';
+import {
+  resetOpeningRunner,
+  scheduleOpeningRefine,
+  setOpeningRefreshHandler,
+} from './opening-runner.ts';
 import {
   abortSecondarySummary,
   enqueueSecondarySummary,
@@ -47,6 +53,14 @@ export function initHost(retries = 40): void {
   ctx.eventSource.on(events.MESSAGE_DELETED, () => {
     void onMessageDeleted();
   });
+  if (events.MESSAGE_SWIPED) {
+    ctx.eventSource.on(events.MESSAGE_SWIPED, (id: number) => {
+      const state = ensureStateForChat();
+      if (state?.opening && id === state.opening.messageId) {
+        captureOpeningForChat();
+      }
+    });
+  }
   ctx.eventSource.on(events.CHAT_CHANGED, () => {
     void onChatChanged();
   });
@@ -80,8 +94,10 @@ export function initHost(retries = 40): void {
   }
 
   setSummaryRefreshHandler(() => refreshInjection());
+  setOpeningRefreshHandler(() => refreshInjection());
   reloadSettings();
   loadFromChat();
+  captureOpeningForChat();
   refreshInjection();
   scheduleInitParse();
 }
@@ -92,6 +108,7 @@ export function refreshInjection(): void {
 
   // 页面加载时没有聊天会导致 state 为 null；切角色后也不一定补发 CHAT_CHANGED
   ensureStateForChat();
+  captureOpeningForChat();
 
   const settings = readSettings();
   const includeInstruction = shouldIncludeInstruction(settings);
@@ -171,8 +188,12 @@ export async function onMessageReceived(messageId: number, type: string): Promis
   const state = ensureStateForChat();
   if (!state) return;
 
-  // 角色开场白不是生成结果，不应被记为「模型漏写记忆」
-  if (type === 'first_message' || type === 'command') return;
+  // 角色开场白不是生成结果：只收录为记忆来源，不算「模型漏写记忆」
+  if (type === 'first_message') {
+    captureOpeningForChat();
+    return;
+  }
+  if (type === 'command') return;
 
   const settings = readSettings();
   if (!settings.enabled) return;
@@ -239,6 +260,12 @@ export async function onMessageEdited(messageId: number): Promise<void> {
   const ctx = getCtx();
   if (!ctx || !store.state) return;
 
+  const openingState = ensureStateForChat();
+  if (openingState?.opening && messageId === openingState.opening.messageId) {
+    captureOpeningForChat();
+    return;
+  }
+
   const message = ctx.chat?.[messageId];
   if (!message || message.is_user) return;
 
@@ -296,6 +323,8 @@ export async function onMessageDeleted(): Promise<void> {
 
 export async function onChatChanged(): Promise<void> {
   abortSecondarySummary();
+  resetOpeningRunner();
+  panelState.addMemoryOpen = false;
   resetWorldbookForChat();
   panelState.missing = 0;
   panelState.raw = 0;
@@ -303,6 +332,26 @@ export async function onChatChanged(): Promise<void> {
   panelState.trimmedAt = 0;
   panelState.ballDot = false;
   loadFromChat();
+  captureOpeningForChat();
   refreshInjection();
   scheduleInitParse();
+}
+
+/** 收录当前聊天的开场白；文本变化时清掉旧开场条目。 */
+export function captureOpeningForChat(): void {
+  const ctx = getCtx();
+  if (!ctx) return;
+  if (!readSettings().enabled) return;
+
+  const state = ensureStateForChat();
+  if (!state) return;
+
+  const previous = state.opening;
+  const next = captureOpening(state, Array.isArray(ctx.chat) ? ctx.chat : []);
+  if (!next) return;
+
+  const cleaned = previous?.entryId ? removeEntry(next, previous.entryId) : next;
+  commitState(cleaned);
+  void flushState();
+  scheduleOpeningRefine();
 }

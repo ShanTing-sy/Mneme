@@ -23,6 +23,9 @@ export const panelState = reactive({
   summaryStage: '',
   summaryError: '',
   summaryQueue: 0,
+  addMemoryOpen: false,
+  openingStage: '',
+  openingError: '',
   apiTestStatus: '',
   worldbookReady: false,
   worldbookActive: false,
@@ -40,4 +43,5 @@ export function togglePanel(value?: boolean): void {
     panelState.showSettings = false;
     panelState.showApis = false;
   }
+  if (!panelState.visible) panelState.addMemoryOpen = false;
 }

@@ -222,3 +222,92 @@ test('keeps permanent memory even under a tiny budget', () => {
   const text = buildInjection(state, { ...settings, tokenBudget: 1 }, deps);
   assert.match(text, /永远不忘的事/);
 });
+
+test('有原文无摘要时渲染开场区块', () => {
+  const state = createEmptyState();
+  state.opening = {
+    messageId: 0,
+    swipeId: 0,
+    mesHash: 'h0',
+    text: '雨夜的站台，她撑着伞。',
+    summary: '',
+    entryId: null,
+    capturedAt: 1,
+  };
+
+  const text = buildInjection(state, settings, deps);
+  assert.match(text, /<Mneme·开场>\n雨夜的站台，她撑着伞。/);
+});
+
+test('开场条目不会在近期记忆中重复出现', () => {
+  const state = createEmptyState();
+  state.opening = {
+    messageId: 0,
+    swipeId: 0,
+    mesHash: 'h0',
+    text: '原始开场',
+    summary: '开场摘要',
+    entryId: 'opening-entry',
+    capturedAt: 1,
+  };
+  state.entries.push({
+    id: 'opening-entry',
+    messageId: 0,
+    swipeId: 0,
+    mesHash: 'h0',
+    at: 1,
+    storyTime: '',
+    location: '',
+    summary: '开场摘要',
+    characters: [],
+    result: '',
+    importance: 'normal',
+    volume: 1,
+    source: 'model',
+  });
+
+  const text = buildInjection(state, settings, deps);
+  const matches = text.match(/开场摘要/g) ?? [];
+  assert.equal(matches.length, 1);
+  assert.match(text, /<Mneme·开场>\n开场摘要/);
+});
+
+test('极小预算下开场区块仍保留', () => {
+  const state = createEmptyState();
+  state.opening = {
+    messageId: 0,
+    swipeId: 0,
+    mesHash: 'h0',
+    text: '必须保留的开场白',
+    summary: '',
+    entryId: null,
+    capturedAt: 1,
+  };
+
+  const text = buildInjection(state, { ...settings, tokenBudget: 1 }, deps);
+  assert.match(text, /必须保留的开场白/);
+});
+
+test('没有 opening 时不出现开场区块', () => {
+  const text = buildInjection(createEmptyState(), settings, deps);
+  assert.doesNotMatch(text, /Mneme·开场/);
+});
+
+test('渲染羁绊相处经历区块', () => {
+  const state = createEmptyState();
+  state.bonds['甲'] = {
+    name: '甲',
+    initialScore: 0,
+    manualDelta: 0,
+    impression: '',
+    events: [],
+    acquaintance: '两人在旧书店相识。',
+    history: [{ id: 'h1', text: '一起躲雨' }],
+    updatedAt: 0,
+  };
+
+  const text = buildInjection(state, settings, deps);
+  assert.match(text, /<Mneme·相处经历>/);
+  assert.match(text, /两人在旧书店相识/);
+  assert.match(text, /关键节点：一起躲雨/);
+});

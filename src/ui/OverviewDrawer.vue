@@ -62,7 +62,7 @@
           <div class="mneme-mini-item">
             <p class="mneme-drawer-line">发给模型时省略：{{ trimmedText }}</p>
             <p class="mneme-muted">
-              发送给模型：最近 {{ overview.floors.keepRecentTurns }} 轮原始对话（聊天记录保留）
+              保留最近 {{ overview.floors.keepRecentTurns }} 轮用户消息及其之后的原文；记忆账本始终完整注入，不受此设置影响。
             </p>
           </div>
           <div class="mneme-mini-item">

@@ -84,3 +84,59 @@ test('对话裁剪只保留最近 N 条并限制单条长度', () => {
   const long = trimConversation([{ role: 'user', text: '甲'.repeat(SUMMARY_LINE_CHARS + 100) }]);
   assert.equal(long[0].text.length, SUMMARY_LINE_CHARS);
 });
+
+test('补录目标只取目标卷之前的条目', () => {
+  const state = createEmptyState();
+  state.stats.sealedVolumes = 1;
+  state.volumes.push({
+    index: 1,
+    title: '旧卷',
+    timeRange: '',
+    recap: '',
+    entries: [
+      {
+        id: 'v1',
+        messageId: 1,
+        swipeId: 0,
+        mesHash: 'h1',
+        at: 1,
+        storyTime: '',
+        location: '',
+        summary: '旧卷条目',
+        characters: [],
+        result: '',
+        importance: 'normal',
+        volume: 1,
+        source: 'model',
+      },
+    ],
+    sealedAt: 0,
+    auto: true,
+  });
+  state.entries.push({
+    id: 'c9',
+    messageId: 9,
+    swipeId: 0,
+    mesHash: 'h9',
+    at: 1,
+    storyTime: '',
+    location: '',
+    summary: '当前卷条目',
+    characters: [],
+    result: '',
+    importance: 'normal',
+    volume: 2,
+    source: 'model',
+  });
+
+  const messages = buildSummaryMessages(state, defaultSettings(), '提示', [], {
+    targetMessageId: 5,
+    allowSeal: false,
+  });
+
+  assert.match(messages[1].content, /旧卷条目/);
+  assert.doesNotMatch(messages[1].content, /当前卷条目/);
+  assert.match(messages[1].content, /目标卷已有记录/);
+  assert.match(messages[0].content, /不要输出 "seal"/);
+  assert.doesNotMatch(messages[0].content, /必须同时输出 "seal"/);
+});

@@ -1,5 +1,6 @@
-import type { MnemeSettings, MnemeState, SummaryMessage } from './types.ts';
+import type { MemoryEntry, MnemeSettings, MnemeState, SummaryMessage } from './types.ts';
 import { buildRecordInstruction, renderEntryLine } from './inject.ts';
+import { locateFloorVolume } from './floors.ts';
 import { defaultSecondaryPreamble } from './presets.ts';
 
 export interface ConversationLine {
@@ -7,30 +8,62 @@ export interface ConversationLine {
   text: string;
 }
 
+export interface SummaryRequestOptions {
+  targetMessageId?: number;
+  allowSeal?: boolean;
+}
+
 export const SUMMARY_CONTEXT_MESSAGES = 10;
 export const SUMMARY_CONTEXT_CHARS = 12000;
 export const SUMMARY_LINE_CHARS = 2000;
 
-export function buildSummaryMessages(
+function floorKey(entry: MemoryEntry): number {
+  return entry.messageId < 0 ? -1 : entry.messageId;
+}
+
+function collectRecent(
   state: MnemeState,
-  settings: MnemeSettings,
-  promptText: string,
-  conversation: ConversationLine[],
-): SummaryMessage[] {
-  const instruction = buildRecordInstruction(state, settings, promptText);
-  const system = `${defaultSecondaryPreamble()}\n\n${instruction}`;
+  targetMessageId?: number,
+): { text: string; label: string } {
+  let source: MemoryEntry[] = state.entries;
+  let label = '当前卷已有记录';
 
-  const dialog = conversation
-    .filter((line) => line.text.trim())
-    .map((line) => `${line.role === 'user' ? '用户' : '角色'}：${line.text.trim()}`)
-    .join('\n');
+  if (targetMessageId !== undefined) {
+    const placement = locateFloorVolume(state, targetMessageId);
+    if (placement.kind === 'volume') {
+      source =
+        state.volumes.find((volume) => volume.index === placement.volumeIndex)?.entries ?? [];
+      label = '目标卷已有记录';
+    }
+  }
 
-  const recent = state.entries
+  const text = source
+    .filter(
+      (entry) =>
+        targetMessageId === undefined ||
+        entry.messageId < 0 ||
+        entry.messageId < targetMessageId,
+    )
+    .slice()
+    .sort((a, b) => floorKey(a) - floorKey(b))
     .slice(-10)
     .map((entry, index) => `${index + 1}. ${renderEntryLine(entry)}`)
     .join('\n');
 
-  const recaps = state.volumes
+  return { text, label };
+}
+
+function collectRecaps(state: MnemeState, targetMessageId?: number): string {
+  let volumes = state.volumes;
+
+  if (targetMessageId !== undefined) {
+    const placement = locateFloorVolume(state, targetMessageId);
+    if (placement.kind === 'volume') {
+      volumes = volumes.filter((volume) => volume.index < placement.volumeIndex);
+    }
+  }
+
+  return volumes
     .slice(-3)
     .map(
       (volume) =>
@@ -39,13 +72,34 @@ export function buildSummaryMessages(
         }${volume.recap}`,
     )
     .join('\n');
+}
+
+export function buildSummaryMessages(
+  state: MnemeState,
+  settings: MnemeSettings,
+  promptText: string,
+  conversation: ConversationLine[],
+  options: SummaryRequestOptions = {},
+): SummaryMessage[] {
+  const instruction = buildRecordInstruction(state, settings, promptText, {
+    allowSeal: options.allowSeal !== false,
+  });
+  const system = `${defaultSecondaryPreamble()}\n\n${instruction}`;
+
+  const dialog = conversation
+    .filter((line) => line.text.trim())
+    .map((line) => `${line.role === 'user' ? '用户' : '角色'}：${line.text.trim()}`)
+    .join('\n');
+
+  const recent = collectRecent(state, options.targetMessageId);
+  const recaps = collectRecaps(state, options.targetMessageId);
 
   const user = [
     '【最近对话】',
     dialog || '（无）',
     '',
-    '【当前卷已有记录】',
-    recent || '（无）',
+    `【${recent.label}】`,
+    recent.text || '（无）',
     '',
     '【已封卷宗】',
     recaps || '（无）',

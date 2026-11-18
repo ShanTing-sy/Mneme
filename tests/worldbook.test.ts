@@ -230,3 +230,61 @@ test('同名世界书绑定校验', () => {
     true,
   );
 });
+
+test('世界书包含开场托管条目，且不在短期记忆中重复', () => {
+  const state = sampleState();
+  state.opening = {
+    messageId: 0,
+    swipeId: 0,
+    mesHash: 'h0',
+    text: '开场原文',
+    summary: '开场摘要',
+    entryId: 'op',
+    capturedAt: 1,
+  };
+  state.entries.unshift(
+    entry('op', 'normal', { messageId: 0, summary: '开场摘要' }),
+  );
+
+  const entries = buildWorldbookEntries(state, defaultSettings(), {
+    includeInstruction: true,
+  });
+
+  const opening = entries.find((item) => item.key === 'opening');
+  assert.equal(opening?.comment, 'Mneme·开场');
+  assert.equal(opening?.constant, true);
+  assert.match(opening?.content ?? '', /开场摘要/);
+
+  const short = entries.find((item) => item.key === 'short');
+  assert.doesNotMatch(short?.content ?? '', /开场摘要/);
+});
+
+test('没有 opening 时开场条目内容为空', () => {
+  const entries = buildWorldbookEntries(createEmptyState(), defaultSettings(), {
+    includeInstruction: true,
+  });
+  const opening = entries.find((item) => item.key === 'opening');
+  assert.equal(opening?.content, '');
+});
+
+test('世界书包含相处经历关键词条目', () => {
+  const state = createEmptyState();
+  state.bonds['甲'] = {
+    name: '甲',
+    initialScore: 0,
+    manualDelta: 0,
+    impression: '',
+    events: [],
+    acquaintance: '两人在旧书店相识。',
+    history: [{ id: 'h1', text: '一起躲雨' }],
+    updatedAt: 0,
+  };
+
+  const entries = buildWorldbookEntries(state, defaultSettings(), {
+    includeInstruction: true,
+  });
+  const acquaintance = entries.find((item) => item.key === 'acquaintance');
+  assert.equal(acquaintance?.comment, 'Mneme·相处经历');
+  assert.deepEqual(acquaintance?.keys, ['甲']);
+  assert.match(acquaintance?.content ?? '', /两人在旧书店相识/);
+});

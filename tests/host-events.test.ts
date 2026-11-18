@@ -15,6 +15,7 @@ function installFakeContext() {
       MESSAGE_RECEIVED: 'message_received',
       MESSAGE_EDITED: 'message_edited',
       MESSAGE_DELETED: 'message_deleted',
+      MESSAGE_SWIPED: 'message_swiped',
       CHAT_CHANGED: 'chat_changed',
       GENERATION_STARTED: 'generation_started',
       GENERATE_AFTER_DATA: 'generate_after_data',
@@ -110,4 +111,54 @@ test('记录裁剪条数并在切换聊天时重置会话计数', async () => {
   assert.equal(panelState.trimmedLast, 0);
   assert.equal(panelState.trimmedAt, 0);
   assert.equal(panelState.ballDot, false);
+});
+
+test('first_message 只采集开场白，不计入漏写', async () => {
+  const { ctx } = installFakeContext();
+  const { onMessageReceived } = await import('../src/host/events.ts');
+  const { loadFromChat } = await import('../src/store/chat-state.ts');
+
+  loadFromChat();
+  ctx.chat.push({ mes: '开场白正文', is_user: false, is_system: false, swipe_id: 0 });
+
+  await onMessageReceived(0, 'first_message');
+
+  assert.equal(ctx.chatMetadata.mneme.opening.text, '开场白正文');
+  assert.equal(ctx.chatMetadata.mneme.entries.length, 0);
+  assert.equal(ctx.chat[0].mes, '开场白正文');
+});
+
+test('切换开场白会移除旧的开场条目', async () => {
+  const { ctx } = installFakeContext();
+  const { captureOpeningForChat } = await import('../src/host/events.ts');
+  const { store, loadFromChat } = await import('../src/store/chat-state.ts');
+
+  loadFromChat();
+  ctx.chat.push({ mes: '开场 A', is_user: false, is_system: false, swipe_id: 0 });
+  captureOpeningForChat();
+
+  store.state!.entries.push({
+    id: 'opening-entry',
+    messageId: 0,
+    swipeId: 0,
+    mesHash: 'h',
+    at: 1,
+    storyTime: '',
+    location: '',
+    summary: '旧开场摘要',
+    characters: [],
+    result: '',
+    importance: 'normal',
+    volume: 1,
+    source: 'model',
+  });
+  store.state!.opening!.entryId = 'opening-entry';
+  store.state!.opening!.summary = '旧开场摘要';
+
+  ctx.chat[0].swipe_id = 1;
+  ctx.chat[0].mes = '开场 B';
+  captureOpeningForChat();
+
+  assert.equal(ctx.chatMetadata.mneme.opening.text, '开场 B');
+  assert.equal(ctx.chatMetadata.mneme.entries.length, 0);
 });

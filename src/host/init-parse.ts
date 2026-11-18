@@ -313,6 +313,8 @@ export function applyParsed(
               messageId: null,
             }))
         : [],
+      acquaintance: '',
+      history: [],
       updatedAt: now,
     };
     next.bonds[name] = bond;

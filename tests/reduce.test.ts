@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyDelta, removeEntry } from '../src/core/reduce.ts';
+import { applyDelta, applyOpeningDelta, removeEntry } from '../src/core/reduce.ts';
 import { createEmptyState } from '../src/core/schema.ts';
 import { bondScore } from '../src/core/bonds.ts';
 
@@ -118,4 +118,50 @@ test('removing an entry rolls back bond score', () => {
   const next = removeEntry(r.state, r.entry.id);
   assert.equal(next.entries.length, 0);
   assert.equal(bondScore(next.bonds['甲']), 0);
+});
+
+test('applyOpeningDelta 把开场条目放到最前', () => {
+  const first = applyDelta(
+    createEmptyState(),
+    { summary: '后来的对话' },
+    { messageId: 1, swipeId: 0, mesHash: 'h1', now: 2, volumeSize: 10 },
+  );
+
+  const result = applyOpeningDelta(
+    first.state,
+    { summary: '开场白摘要' },
+    { messageId: 0, swipeId: 0, mesHash: 'h0', now: 1, volumeSize: 10 },
+  );
+
+  assert.equal(result.state.entries[0].summary, '开场白摘要');
+  assert.equal(result.state.entries[1].summary, '后来的对话');
+  assert.equal(result.entry.id, result.state.entries[0].id);
+});
+
+test('allowSeal 为 false 时满卷不封', () => {
+  let state = createEmptyState();
+  for (let i = 0; i < 9; i += 1) {
+    state = applyDelta(
+      state,
+      { summary: `第${i + 1}条` },
+      { messageId: i, swipeId: 0, mesHash: `h${i}`, now: 1000 + i, volumeSize: 10 },
+    ).state;
+  }
+
+  const result = applyDelta(
+    state,
+    { summary: '第10条' },
+    {
+      messageId: 9,
+      swipeId: 0,
+      mesHash: 'h9',
+      now: 1010,
+      volumeSize: 10,
+      allowSeal: false,
+    },
+  );
+
+  assert.equal(result.sealed, null);
+  assert.equal(result.state.entries.length, 10);
+  assert.equal(result.state.volumes.length, 0);
 });

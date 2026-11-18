@@ -2,7 +2,7 @@
   <div class="mneme-tab-body">
     <div class="mneme-row">
       <input v-model="query" class="mneme-input" placeholder="搜索摘要、地点、时间" />
-      <button class="mneme-btn mneme-btn-sm" @click="showForm = !showForm">新增</button>
+      <button class="mneme-btn mneme-btn-sm" @click="panelState.addMemoryOpen = true">新增</button>
       <button class="mneme-btn mneme-btn-sm" @click="panelState.activeTab = 'prompt'">
         提示词
       </button>
@@ -14,28 +14,17 @@
     </p>
     <p v-if="panelState.summaryError" class="mneme-warn">{{ panelState.summaryError }}</p>
 
-    <form v-if="showForm" class="mneme-card" @submit.prevent="addEntry">
-      <textarea
-        v-model="draft.summary"
-        class="mneme-textarea"
-        rows="3"
-        placeholder="完整流畅的一段摘要"
-        required
-      ></textarea>
-      <div class="mneme-row">
-        <input v-model="draft.storyTime" class="mneme-input" placeholder="故事时间" />
-        <input v-model="draft.location" class="mneme-input" placeholder="地点" />
-      </div>
-      <input v-model="draft.characters" class="mneme-input" placeholder="涉及角色，用逗号分隔" />
-      <div class="mneme-row">
-        <select v-model="draft.importance" class="mneme-input">
-          <option value="normal">普通</option>
-          <option value="major">重要</option>
-          <option value="permanent">永久</option>
-        </select>
-        <button class="mneme-btn mneme-btn-sm" type="submit">保存</button>
-      </div>
-    </form>
+    <p v-if="openingStatus" class="mneme-muted">
+      {{ openingStatus }}
+      <button
+        v-if="canRetryOpening && !panelState.openingStage"
+        class="mneme-link"
+        @click.prevent="retryOpeningRefine"
+      >
+        重新提炼
+      </button>
+    </p>
+    <p v-if="panelState.openingError" class="mneme-warn">{{ panelState.openingError }}</p>
 
     <div v-if="!state" class="mneme-empty">当前没有打开的聊天。</div>
 
@@ -54,6 +43,7 @@
         <summary class="mneme-entry-summary">
           <div class="mneme-entry-headline">
             <span class="mneme-entry-number">#{{ item.number }}</span>
+            <span class="mneme-floor">{{ floorLabel(item.entry) }}</span>
             <span class="mneme-chip" :class="`mneme-imp-${item.entry.importance}`">{{
               importanceLabel(item.entry.importance)
             }}</span>
@@ -144,7 +134,7 @@
         <details v-if="volume.entries.length" class="mneme-volume-entries">
           <summary>本卷 {{ volume.entries.length }} 条记录</summary>
           <p v-for="entry in volume.entries" :key="entry.id" class="mneme-muted">
-            · {{ entry.summary }}
+            · {{ floorLabel(entry) }} · {{ entry.summary }}
           </p>
         </details>
       </details>
@@ -155,24 +145,19 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
 import type { Importance, MemoryEntry } from '../../core/types.ts';
+import { entryFloorLabel } from '../../core/floors.ts';
 import { removeEntry } from '../../core/reduce.ts';
 import { cloneData } from '../../core/clone.ts';
 import { store, commitState, flushState } from '../../store/chat-state.ts';
 import { settingsStore } from '../../store/ui-settings.ts';
+import { getActiveSecondaryApi } from '../../core/presets.ts';
 import { refreshInjection } from '../../host/events.ts';
+import { retryOpeningRefine } from '../../host/opening-runner.ts';
 import { panelState } from '../panel-state.ts';
 
 const state = computed(() => store.state);
 const volumeSize = computed(() => settingsStore.volumeSize);
 const query = ref('');
-const showForm = ref(false);
-const draft = reactive({
-  summary: '',
-  storyTime: '',
-  location: '',
-  characters: '',
-  importance: 'normal' as Importance,
-});
 
 const editingId = ref('');
 const draftEdit = reactive({
@@ -201,6 +186,28 @@ const latestId = computed(() => {
   const list = state.value?.entries ?? [];
   return list[list.length - 1]?.id ?? '';
 });
+
+function floorLabel(entry: MemoryEntry): string {
+  return entryFloorLabel(entry, store.state?.opening?.entryId);
+}
+
+const openingStatus = computed(() => {
+  const opening = store.state?.opening;
+  if (!opening) return '未发现开场白';
+  if (panelState.openingStage) return `开场提炼中 · ${panelState.openingStage}`;
+  if (opening.summary) return '开场已提炼（原文仍会兜底注入）';
+  return settingsStore.aiSource === 'secondary'
+    ? '开场已收录 · 等待副 API 提炼'
+    : '开场已收录 · 当前由主模型直接读取原文';
+});
+
+const canRetryOpening = computed(
+  () =>
+    settingsStore.aiSource === 'secondary' &&
+    !!getActiveSecondaryApi(settingsStore) &&
+    !!store.state?.opening &&
+    !store.state?.opening?.summary,
+);
 
 function meta(entry: MemoryEntry): string {
   const clean = (value: string) => value.trim().replace(/[。.]$/, '');
@@ -257,47 +264,6 @@ function saveEdit(entryId: string): void {
 
 function cancelEdit(): void {
   editingId.value = '';
-}
-
-function addEntry(): void {
-  if (!state.value) return;
-  const summary = draft.summary.trim();
-  if (!summary) return;
-
-  const now = Date.now();
-  const entry: MemoryEntry = {
-    id: `manual-${now}`,
-    messageId: -1,
-    swipeId: 0,
-    mesHash: '',
-    at: now,
-    storyTime: draft.storyTime.trim(),
-    location: draft.location.trim(),
-    summary,
-    characters: draft.characters
-      .split(/[,，、]/)
-      .map((s) => s.trim())
-      .filter(Boolean),
-    result: '',
-    importance: draft.importance,
-    volume: state.value.stats.sealedVolumes + 1,
-    source: 'manual',
-  };
-
-  const next = cloneData(state.value);
-  next.entries.push(entry);
-  next.stats.totalEntries += 1;
-
-  commitState(next);
-  refreshInjection();
-  void flushState();
-
-  draft.summary = '';
-  draft.storyTime = '';
-  draft.location = '';
-  draft.characters = '';
-  draft.importance = 'normal';
-  showForm.value = false;
 }
 
 function remove(entryId: string): void {

@@ -1,4 +1,4 @@
-import type { Bond } from './types.ts';
+import type { Bond, BondHistoryNode } from './types.ts';
 
 export const BOND_TIERS = [
   { min: 0, max: 19, label: '陌生' },
@@ -19,4 +19,23 @@ export function bondScore(bond: Bond): number {
 
 export function bondTier(score: number): { min: number; max: number; label: string } {
   return BOND_TIERS.find((tier) => score >= tier.min && score <= tier.max) ?? BOND_TIERS[0];
+}
+
+export function bondAcquaintance(bond: Bond): string {
+  return String(bond.acquaintance ?? '').trim();
+}
+
+export function bondHistory(bond: Bond): BondHistoryNode[] {
+  if (!Array.isArray(bond.history)) return [];
+  return bond.history.filter(
+    (node) => node && typeof node.text === 'string' && node.text.trim(),
+  );
+}
+
+export function bondAcquaintanceText(bond: Bond): string {
+  const narrative = bondAcquaintance(bond);
+  const nodes = bondHistory(bond).map((node) => node.text.trim());
+  return [narrative, nodes.length ? `关键节点：${nodes.join('；')}` : '']
+    .filter(Boolean)
+    .join('\n');
 }

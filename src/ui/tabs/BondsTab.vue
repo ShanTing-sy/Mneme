@@ -43,20 +43,49 @@
           <button class="mneme-link danger" @click="removeEvent(bond.name, event.id)">×</button>
         </p>
       </details>
+
+      <details class="mneme-bond-history">
+        <summary>相处相识经历</summary>
+        <textarea
+          class="mneme-textarea"
+          rows="3"
+          :value="acquaintance(bond)"
+          placeholder="user 与这个角色如何相识、目前的关系与共同经历"
+          @change="setAcquaintance(bond.name, ($event.target as HTMLTextAreaElement).value)"
+        ></textarea>
+
+        <div v-if="history(bond).length" class="mneme-bond-nodes">
+          <p v-for="node in history(bond)" :key="node.id" class="mneme-muted">
+            · {{ node.text }}
+            <button class="mneme-link danger" @click="removeHistory(bond.name, node.id)">×</button>
+          </p>
+        </div>
+
+        <div class="mneme-row">
+          <input
+            v-model="historyDrafts[bond.name]"
+            class="mneme-input"
+            placeholder="添加一个关键节点"
+            @keydown.enter.prevent="addHistory(bond.name)"
+          />
+          <button class="mneme-btn mneme-btn-sm" @click="addHistory(bond.name)">添加节点</button>
+        </div>
+      </details>
     </article>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
-import type { Bond } from '../../core/types.ts';
-import { bondScore, bondTier } from '../../core/bonds.ts';
+import { computed, reactive, ref } from 'vue';
+import type { Bond, BondHistoryNode } from '../../core/types.ts';
+import { bondAcquaintance, bondHistory, bondScore, bondTier } from '../../core/bonds.ts';
 import { cloneData } from '../../core/clone.ts';
 import { store, commitState, flushState } from '../../store/chat-state.ts';
 import { refreshInjection } from '../../host/events.ts';
 
 const state = computed(() => store.state);
 const newName = ref('');
+const historyDrafts = reactive<Record<string, string>>({});
 const bonds = computed(() =>
   Object.values(state.value?.bonds ?? {}).sort((a, b) => bondScore(b) - bondScore(a)),
 );
@@ -73,6 +102,57 @@ function impression(bond: Bond): string {
   return bond.impressionOverride ?? bond.impression;
 }
 
+function acquaintance(bond: Bond): string {
+  return bondAcquaintance(bond);
+}
+
+function history(bond: Bond): BondHistoryNode[] {
+  return bondHistory(bond);
+}
+
+function setAcquaintance(name: string, text: string): void {
+  if (!state.value) return;
+  const next = cloneData(state.value);
+  const bond = next.bonds[name];
+  if (!bond) return;
+  bond.acquaintance = text.trim();
+  commitState(next);
+  refreshInjection();
+  void flushState();
+}
+
+function addHistory(name: string): void {
+  if (!state.value) return;
+  const text = (historyDrafts[name] ?? '').trim();
+  if (!text) return;
+
+  const next = cloneData(state.value);
+  const bond = next.bonds[name];
+  if (!bond) return;
+
+  bond.history = Array.isArray(bond.history) ? bond.history : [];
+  bond.history.push({
+    id: `h${Date.now().toString(36)}-${bond.history.length}`,
+    text: text.slice(0, 300),
+  });
+  historyDrafts[name] = '';
+
+  commitState(next);
+  refreshInjection();
+  void flushState();
+}
+
+function removeHistory(name: string, id: string): void {
+  if (!state.value) return;
+  const next = cloneData(state.value);
+  const bond = next.bonds[name];
+  if (!bond || !Array.isArray(bond.history)) return;
+  bond.history = bond.history.filter((node) => node.id !== id);
+  commitState(next);
+  refreshInjection();
+  void flushState();
+}
+
 function addBond(): void {
   const name = newName.value.trim();
   if (!state.value || !name) return;
@@ -84,6 +164,8 @@ function addBond(): void {
       manualDelta: 0,
       impression: '',
       events: [],
+      acquaintance: '',
+      history: [],
       updatedAt: Date.now(),
     };
   }

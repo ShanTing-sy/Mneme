@@ -31,3 +31,43 @@ test('garbage returns failed and empty', () => {
   assert.equal(r.status, 'failed');
   assert.deepEqual(r.state.entries, []);
 });
+
+test('旧状态缺少 opening 时补 null', () => {
+  const s: any = createEmptyState();
+  delete s.opening;
+  const r = migrateState(s);
+  assert.equal(r.status, 'ok');
+  assert.equal(r.state.opening, null);
+});
+
+test('opening 结构通过校验', () => {
+  const s = createEmptyState();
+  s.opening = {
+    messageId: 0,
+    swipeId: 0,
+    mesHash: 'h',
+    text: '开场白正文',
+    summary: '',
+    entryId: null,
+    capturedAt: 1,
+  };
+  const r = migrateState(JSON.parse(JSON.stringify(s)));
+  assert.equal(r.status, 'ok');
+  assert.equal(r.state.opening?.text, '开场白正文');
+});
+
+test('旧羁绊缺少相处经历时补默认值', () => {
+  const s: any = createEmptyState();
+  s.bonds['甲'] = {
+    name: '甲',
+    initialScore: 0,
+    manualDelta: 0,
+    impression: '',
+    events: [],
+    updatedAt: 0,
+  };
+  const r = migrateState(s);
+  assert.equal(r.status, 'ok');
+  assert.equal(r.state.bonds['甲'].acquaintance, '');
+  assert.deepEqual(r.state.bonds['甲'].history, []);
+});

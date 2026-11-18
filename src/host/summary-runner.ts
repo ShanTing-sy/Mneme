@@ -4,6 +4,11 @@ import { hashText } from '../core/hash.ts';
 import { stripDelta } from '../core/strip.ts';
 import { applyDelta } from '../core/reduce.ts';
 import { buildSummaryMessages, trimConversation, type ConversationLine } from '../core/summary-request.ts';
+import {
+  isFloorCovered,
+  locateFloorVolume,
+  placeBackfilledEntry,
+} from '../core/floors.ts';
 import { getActiveSecondaryApi, resolvePromptForApi } from '../core/presets.ts';
 import { getCtx } from './context.ts';
 import { ensureStateForChat, commitState, flushState } from '../store/chat-state.ts';
@@ -17,6 +22,7 @@ interface QueueItem {
   messageId: number;
   swipeId: number;
   text: string;
+  mode: 'auto' | 'backfill';
 }
 
 let queue: QueueItem[] = [];
@@ -28,12 +34,18 @@ export function setSummaryRefreshHandler(handler: () => void): void {
   notifyRefresh = handler;
 }
 
-export function enqueueSecondarySummary(messageId: number, text: string): void {
+export function enqueueSecondarySummary(
+  messageId: number,
+  text: string,
+  options: { mode?: 'auto' | 'backfill' } = {},
+): void {
   const body = String(text ?? '').trim();
   if (!body) return;
+  const mode = options.mode === 'backfill' ? 'backfill' : 'auto';
 
   const state = ensureStateForChat();
   if (!state) return;
+  if (mode === 'backfill' && isFloorCovered(state, messageId)) return;
 
   const ctx = getCtx();
   const message = ctx?.chat?.[messageId];
@@ -59,7 +71,7 @@ export function enqueueSecondarySummary(messageId: number, text: string): void {
     return;
   }
 
-  queue.push({ messageId, swipeId, text: body });
+  queue.push({ messageId, swipeId, text: body, mode });
   panelState.summaryQueue = queue.length;
   void pump();
 }
@@ -101,6 +113,10 @@ async function pump(): Promise<void> {
 
       const message = ctx.chat?.[item.messageId];
       if (!message || message.is_user) continue;
+      const backfill = item.mode === 'backfill';
+      const placement = locateFloorVolume(state, item.messageId);
+      const placeByFloor = backfill || placement.kind === 'volume';
+      const allowSeal = !placeByFloor;
 
       const currentText = String(message.mes ?? '').trim();
       if (currentText !== item.text) continue;
@@ -123,6 +139,10 @@ async function pump(): Promise<void> {
           settings,
           promptText,
           buildConversation(item.messageId),
+          {
+            targetMessageId: item.messageId,
+            allowSeal,
+          },
         );
         const raw = await callSecondaryApi(api, messages, {
           signal: abortController.signal,
@@ -149,7 +169,17 @@ async function pump(): Promise<void> {
           swipeId: item.swipeId,
           mesHash: hashText(stripDelta(item.text).text),
           volumeSize: settings.volumeSize,
+          allowSeal,
         });
+
+        if (!result.sealed) {
+          placeBackfilledEntry(result.state, result.entry.id, settings.volumeSize);
+          if (result.state.stats.sealedVolumes > latestState.stats.sealedVolumes) {
+            panelState.lastSealed = result.state.stats.sealedVolumes;
+            setWandDot(true);
+            panelState.ballDot = true;
+          }
+        }
 
         if (!parsed.ok) {
           result.entry.source = 'raw';

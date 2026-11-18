@@ -106,6 +106,8 @@
     </footer>
 
     <div class="mneme-resize" @pointerdown.stop="onResizeStart"></div>
+
+    <MemoryAddModal v-if="panelState.addMemoryOpen" />
   </div>
 </template>
 
@@ -122,6 +124,7 @@ import TimelineTab from './tabs/TimelineTab.vue';
 import HelpPanel from './components/HelpPanel.vue';
 import SettingsPanel from './components/SettingsPanel.vue';
 import ApiPanel from './components/ApiPanel.vue';
+import MemoryAddModal from './components/MemoryAddModal.vue';
 import { abortSecondarySummary } from '../host/summary-runner.ts';
 import { deactivateWorldbook, scheduleWorldbookSync } from '../host/worldbook-sync.ts';
 
@@ -196,6 +199,7 @@ function closeSubPanel(): void {
 }
 
 function closePanel(): void {
+  panelState.addMemoryOpen = false;
   panelState.visible = false;
 }
 

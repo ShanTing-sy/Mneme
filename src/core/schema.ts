@@ -6,6 +6,16 @@ const ItemStatusSchema = z.enum(['held', 'lost', 'consumed']);
 const NodeTypeSchema = z.enum(['主线', '支线', '伏笔', '里程碑']);
 const NodeStatusSchema = z.enum(['未发生', '进行中', '已发生']);
 
+const OpeningSchema = z.object({
+  messageId: z.number().int().default(0),
+  swipeId: z.number().int().default(0),
+  mesHash: z.string().default(''),
+  text: z.string().default(''),
+  summary: z.string().default(''),
+  entryId: z.string().nullable().default(null),
+  capturedAt: z.number().default(0),
+});
+
 const MemoryEntrySchema = z.object({
   id: z.string(),
   messageId: z.number().int(),
@@ -44,6 +54,11 @@ const BondEventSchema = z.object({
   messageId: z.number().nullable().default(null),
 });
 
+const BondHistoryNodeSchema = z.object({
+  id: z.string(),
+  text: z.string().default(''),
+});
+
 const BondSchema = z.object({
   name: z.string(),
   avatar: z.string().optional(),
@@ -52,6 +67,8 @@ const BondSchema = z.object({
   impression: z.string().default(''),
   impressionOverride: z.string().optional(),
   events: z.array(BondEventSchema).default([]),
+  acquaintance: z.string().default(''),
+  history: z.array(BondHistoryNodeSchema).default([]),
   updatedAt: z.number().default(0),
 });
 
@@ -97,6 +114,7 @@ const MnemeStateSchema = z.object({
   bonds: z.record(z.string(), BondSchema).default({}),
   items: z.array(ItemSchema).default([]),
   timeline: TimelineSchema.nullable().default(null),
+  opening: OpeningSchema.nullable().default(null),
   config: z
     .object({ worldBooks: z.array(z.string()).default([]) })
     .default({ worldBooks: [] }),
@@ -116,6 +134,7 @@ export function createEmptyState(): MnemeState {
     bonds: {},
     items: [],
     timeline: null,
+    opening: null,
     config: { worldBooks: [] },
     stats: { totalEntries: 0, sealedVolumes: 0 },
   };

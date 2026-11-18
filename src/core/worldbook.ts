@@ -1,16 +1,19 @@
 import type { Bond, Item, MemoryEntry, MnemeSettings, MnemeState } from './types.ts';
-import { bondScore, bondTier } from './bonds.ts';
+import { bondAcquaintanceText, bondScore, bondTier } from './bonds.ts';
 import { buildRecordInstruction, renderEntryLine } from './inject.ts';
+import { resolveOpeningText } from './opening.ts';
 
 export const WORLDBOOK_ENTRY_PREFIX = 'Mneme·';
 
 export type WorldbookEntryKey =
+  | 'opening'
   | 'instruction'
   | 'long'
   | 'short'
   | 'major'
   | 'permanent'
   | 'items'
+  | 'acquaintance'
   | 'impressions';
 
 export interface WorldbookEntryLabel {
@@ -19,12 +22,14 @@ export interface WorldbookEntryLabel {
 }
 
 export const WORLDBOOK_ENTRY_LABELS: WorldbookEntryLabel[] = [
+  { key: 'opening', label: '开场' },
   { key: 'instruction', label: '记录要求' },
   { key: 'long', label: '长期记忆' },
   { key: 'short', label: '短期记忆' },
   { key: 'major', label: '重要记忆' },
   { key: 'permanent', label: '永久记忆' },
   { key: 'items', label: '永久物品' },
+  { key: 'acquaintance', label: '相处经历' },
   { key: 'impressions', label: '角色印象' },
 ];
 
@@ -233,9 +238,16 @@ export function buildWorldbookEntries(
   settings: MnemeSettings,
   options: { includeInstruction: boolean; promptText?: string },
 ): DesiredWorldbookEntry[] {
-  const normalEntries = state.entries.filter((entry) => entry.importance === 'normal');
-  const majors = majorEntries(state, settings.majorRetentionVolumes);
-  const permanents = permanentEntries(state);
+  const openingEntryId = state.opening?.entryId ?? '';
+  const normalEntries = state.entries.filter(
+    (entry) => entry.importance === 'normal' && entry.id !== openingEntryId,
+  );
+  const majors = majorEntries(state, settings.majorRetentionVolumes).filter(
+    (entry) => entry.id !== openingEntryId,
+  );
+  const permanents = permanentEntries(state).filter(
+    (entry) => entry.id !== openingEntryId,
+  );
   const heldItems = state.items.filter((item) => item.status === 'held');
   const bonds = Object.values(state.bonds);
   const itemKeys = new Set<string>();
@@ -243,7 +255,23 @@ export function buildWorldbookEntries(
   const bondKeys = new Set<string>();
   for (const bond of bonds) addKey(bondKeys, bond.name);
 
+  const acquaintanceLines = bonds
+    .map((bond) => {
+      const text = bondAcquaintanceText(bond);
+      return text ? `${bond.name}：${text}` : '';
+    })
+    .filter(Boolean)
+    .join('\n')
+    .slice(0, 4000);
+
   const drafts: EntryDraft[] = [
+    {
+      key: 'opening',
+      content: resolveOpeningText(state),
+      constant: true,
+      keys: [],
+      order: 5,
+    },
     {
       key: 'instruction',
       content: options.includeInstruction
@@ -287,6 +315,13 @@ export function buildWorldbookEntries(
       constant: false,
       keys: [...itemKeys].slice(0, 24),
       order: 60,
+    },
+    {
+      key: 'acquaintance',
+      content: acquaintanceLines,
+      constant: false,
+      keys: [...bondKeys].slice(0, 24),
+      order: 65,
     },
     {
       key: 'impressions',

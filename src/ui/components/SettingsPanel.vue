@@ -32,7 +32,7 @@
     </label>
 
     <label class="mneme-field">
-      <span>发送给模型的最新轮数</span>
+      <span>发给主模型的原始对话轮数（按用户消息计）</span>
       <input
         class="mneme-input"
         type="number"
@@ -55,7 +55,7 @@
       </datalist>
     </label>
     <p class="mneme-muted">
-      只影响发给模型的原始对话，不会删除聊天记录；系统提示与记忆账本始终保留，摘要不受影响。
+      只裁剪发给主模型的原始对话，不会删除聊天记录；记忆账本始终完整注入，不受此设置影响。
     </p>
 
     <label class="mneme-field">

@@ -11,6 +11,7 @@ export interface DeltaMeta {
   mesHash: string;
   now?: number;
   volumeSize?: number;
+  allowSeal?: boolean;
 }
 
 export interface ApplyResult {
@@ -28,6 +29,8 @@ function ensureBond(state: MnemeState, name: string, now: number): Bond {
       manualDelta: 0,
       impression: '',
       events: [],
+      acquaintance: '',
+      history: [],
       updatedAt: now,
     };
   }
@@ -158,11 +161,29 @@ export function applyDelta(state: MnemeState, delta: Delta, meta: DeltaMeta): Ap
 
   const size = clamp(Math.round(meta.volumeSize ?? 10), 5, 30);
   let sealed: Volume | null = null;
-  if (next.entries.length >= size) {
+  if (meta.allowSeal !== false && next.entries.length >= size) {
     sealed = sealVolume(next, delta.seal as DeltaSeal | undefined, size);
   }
 
   return { state: next, entry, sealed, warnings };
+}
+
+/**
+ * 开场条目落账：先走普通落账，再把条目移到 entries 最前面。
+ * 若本次落账触发封卷，条目已在 volumes 里，保持原位。
+ */
+export function applyOpeningDelta(
+  state: MnemeState,
+  delta: Delta,
+  meta: DeltaMeta,
+): ApplyResult {
+  const result = applyDelta(state, delta, meta);
+  const index = result.state.entries.findIndex((entry) => entry.id === result.entry.id);
+  if (index > 0) {
+    const [entry] = result.state.entries.splice(index, 1);
+    result.state.entries.unshift(entry);
+  }
+  return result;
 }
 
 export function removeEntry(state: MnemeState, entryId: string): MnemeState {
