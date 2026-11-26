@@ -8,6 +8,8 @@ import {
   buildWorldbookData,
   buildWorldbookEntries,
   entryComment,
+  planChatBinding,
+  planChatUnbinding,
 } from '../src/core/worldbook.ts';
 import type { MemoryEntry } from '../src/core/types.ts';
 
@@ -94,6 +96,8 @@ function sampleState() {
         messageId: 2,
       },
     ],
+    acquaintance: '两人在旧书店相识。',
+    history: [{ id: 'h1', text: '一起躲雨' }],
     updatedAt: 0,
   };
   return state;
@@ -140,9 +144,32 @@ test('世界书条目按长期/短期/重要/永久/物品/印象拆分', () => 
   assert.deepEqual(items?.keys, ['铜钥匙']);
 
   const impressions = byKey.get('impressions');
+  assert.equal(impressions?.comment, 'Mneme·羁绊');
   assert.match(impressions?.content ?? '', /谨慎的观察者/);
   assert.match(impressions?.content ?? '', /一起躲雨/);
+  assert.match(impressions?.content ?? '', /两人在旧书店相识/);
+  assert.match(impressions?.content ?? '', /事件：/);
   assert.deepEqual(impressions?.keys, ['甲']);
+});
+
+test('世界书同步删除旧的 Mneme·角色印象 条目', () => {
+  const existing = {
+    entries: {
+      0: { uid: 0, comment: 'Mneme·角色印象', content: '旧内容', disable: false },
+      1: { uid: 1, comment: '用户条目', content: '保留', disable: false },
+    },
+  };
+  const desired = buildWorldbookEntries(sampleState(), defaultSettings(), {
+    includeInstruction: true,
+  });
+  const next = buildWorldbookData(existing, desired, {
+    charId: 0,
+    chatId: 'chat',
+    charName: '甲',
+  });
+  const comments = Object.values(next.entries).map((entry: any) => entry.comment);
+  assert.ok(!comments.includes('Mneme·角色印象'));
+  assert.ok(comments.includes('用户条目'));
 });
 
 test('副 API 模式可以关闭记录要求条目', () => {
@@ -287,4 +314,38 @@ test('世界书包含相处经历关键词条目', () => {
   assert.equal(acquaintance?.comment, 'Mneme·相处经历');
   assert.deepEqual(acquaintance?.keys, ['甲']);
   assert.match(acquaintance?.content ?? '', /两人在旧书店相识/);
+});
+
+test('planChatBinding 自动绑定并记住原聊天世界书', () => {
+  assert.deepEqual(planChatBinding('用户世界书', 'Mneme·甲·聊天', 'Mneme·'), {
+    worldInfo: 'Mneme·甲·聊天',
+    previous: '用户世界书',
+  });
+  assert.deepEqual(planChatBinding('', 'Mneme·甲·聊天', 'Mneme·'), {
+    worldInfo: 'Mneme·甲·聊天',
+    previous: '',
+  });
+  assert.deepEqual(planChatBinding('Mneme·旧', 'Mneme·甲·聊天', 'Mneme·'), {
+    worldInfo: 'Mneme·甲·聊天',
+    previous: '',
+  });
+  assert.deepEqual(
+    planChatBinding('用户世界书', 'Mneme·甲·聊天', 'Mneme·', '已记住'),
+    { worldInfo: 'Mneme·甲·聊天', previous: '已记住' },
+  );
+});
+
+test('planChatUnbinding 恢复原聊天世界书', () => {
+  assert.deepEqual(
+    planChatUnbinding('Mneme·甲·聊天', 'Mneme·甲·聊天', 'Mneme·', '用户世界书'),
+    { worldInfo: '用户世界书', previous: '' },
+  );
+  assert.deepEqual(
+    planChatUnbinding('Mneme·甲·聊天', 'Mneme·甲·聊天', 'Mneme·', ''),
+    { worldInfo: null, previous: '' },
+  );
+  assert.deepEqual(
+    planChatUnbinding('用户世界书', 'Mneme·甲·聊天', 'Mneme·', ''),
+    { worldInfo: '用户世界书', previous: '' },
+  );
 });

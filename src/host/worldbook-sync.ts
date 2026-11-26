@@ -5,10 +5,14 @@ import {
   buildWorldbookBookName,
   buildWorldbookData,
   buildWorldbookEntries,
+  CHAT_PREVIOUS_WORLD_KEY,
   isManagedComment,
+  planChatBinding,
+  planChatUnbinding,
   type WorldbookBinding,
 } from '../core/worldbook.ts';
-import { resolvePromptText, shouldIncludeInstruction } from '../core/presets.ts';
+import { resolvePromptText } from '../core/presets.ts';
+import { hasReadySecondaryApi } from './hermes.ts';
 import { getCtx } from './context.ts';
 import { readSettings } from '../store/ui-settings.ts';
 import { ensureStateForChat } from '../store/chat-state.ts';
@@ -61,7 +65,10 @@ function applyFallbackInjection(state: MnemeState | null, settings: MnemeSetting
       userName: ctx.name1 || 'user',
       charName: characterName(ctx),
     },
-    { includeInstruction: shouldIncludeInstruction(settings) },
+    {
+      includeInstruction:
+        settings.aiSource !== 'secondary' || !hasReadySecondaryApi(settings),
+    },
   );
   try {
     ctx.setExtensionPrompt?.('mneme', text, 1, 1, false, 0);
@@ -120,6 +127,7 @@ export function resetWorldbookForChat(): void {
   panelState.worldbookBook = '';
   panelState.worldbookBound = false;
   panelState.worldbookConflict = '';
+  panelState.worldbookPrevious = '';
   panelState.worldbookError = '';
 }
 
@@ -163,7 +171,21 @@ export async function ensureWorldbookOffForCurrentChat(): Promise<void> {
       if (entry && isManagedComment(entry.comment)) entry.disable = true;
     }
     await ctx.saveWorldInfo?.(current, next, true);
-    delete ctx.chatMetadata.world_info;
+
+    const settings = readSettings();
+    const previous =
+      typeof ctx.chatMetadata?.[CHAT_PREVIOUS_WORLD_KEY] === 'string'
+        ? ctx.chatMetadata[CHAT_PREVIOUS_WORLD_KEY]
+        : '';
+    const plan = planChatUnbinding(
+      current,
+      current,
+      `${settings.worldbookPrefix}·`,
+      previous,
+    );
+    if (plan.worldInfo) ctx.chatMetadata.world_info = plan.worldInfo;
+    else delete ctx.chatMetadata.world_info;
+    delete ctx.chatMetadata[CHAT_PREVIOUS_WORLD_KEY];
     await ctx.saveMetadata?.();
   } catch (error) {
     offCheckedKey = '';
@@ -205,7 +227,13 @@ async function deactivateInternal(unbind: boolean): Promise<void> {
 
     if (unbind && ctx.chatMetadata?.world_info === bookName) {
       try {
-        delete ctx.chatMetadata.world_info;
+        const previous =
+          typeof ctx.chatMetadata?.[CHAT_PREVIOUS_WORLD_KEY] === 'string'
+            ? ctx.chatMetadata[CHAT_PREVIOUS_WORLD_KEY]
+            : '';
+        if (previous) ctx.chatMetadata.world_info = previous;
+        else delete ctx.chatMetadata.world_info;
+        delete ctx.chatMetadata[CHAT_PREVIOUS_WORLD_KEY];
         await ctx.saveMetadata?.();
       } catch (error) {
         console.warn('[Mneme] 解除世界书绑定失败', error);
@@ -218,6 +246,7 @@ async function deactivateInternal(unbind: boolean): Promise<void> {
   panelState.worldbookBook = '';
   panelState.worldbookBound = false;
   panelState.worldbookConflict = '';
+  panelState.worldbookPrevious = '';
 }
 
 async function runSync(forceBind: boolean): Promise<void> {
@@ -243,7 +272,7 @@ async function runSync(forceBind: boolean): Promise<void> {
   }
 }
 
-async function syncOnce(forceBind: boolean): Promise<void> {
+async function syncOnce(_forceBind: boolean): Promise<void> {
   offCheckedKey = '';
   const ctx = getCtx();
   if (!ctx) return;
@@ -290,7 +319,8 @@ async function syncOnce(forceBind: boolean): Promise<void> {
   }
 
   const desired = buildWorldbookEntries(state, settings, {
-    includeInstruction: shouldIncludeInstruction(settings),
+    includeInstruction:
+      settings.aiSource !== 'secondary' || !hasReadySecondaryApi(settings),
     promptText: resolvePromptText(settings, null),
   });
   const nextData = buildWorldbookData(existing, desired, binding);
@@ -305,18 +335,28 @@ async function syncOnce(forceBind: boolean): Promise<void> {
   }
 
   const current = typeof ctx.chatMetadata?.world_info === 'string' ? ctx.chatMetadata.world_info : '';
-  let bound = current === bookName;
-  if (!bound && (!current || forceBind)) {
-    ctx.chatMetadata.world_info = bookName;
+  const existingPrevious =
+    typeof ctx.chatMetadata?.[CHAT_PREVIOUS_WORLD_KEY] === 'string'
+      ? ctx.chatMetadata[CHAT_PREVIOUS_WORLD_KEY]
+      : '';
+  const managedPrefix = `${settings.worldbookPrefix}·`;
+  const plan = planChatBinding(current, bookName, managedPrefix, existingPrevious);
+
+  if (plan.worldInfo !== current || plan.previous !== existingPrevious) {
+    ctx.chatMetadata.world_info = plan.worldInfo;
+    if (plan.previous) ctx.chatMetadata[CHAT_PREVIOUS_WORLD_KEY] = plan.previous;
+    else delete ctx.chatMetadata[CHAT_PREVIOUS_WORLD_KEY];
     await ctx.saveMetadata?.();
-    bound = true;
   }
+
+  const bound = ctx.chatMetadata.world_info === bookName;
 
   panelState.worldbookActive = true;
   panelState.worldbookBook = bookName;
   panelState.worldbookBound = bound;
   panelState.worldbookReady = bound;
-  panelState.worldbookConflict = bound ? '' : current;
+  panelState.worldbookPrevious = plan.previous;
+  panelState.worldbookConflict = '';
   panelState.worldbookError = '';
 
   if (bound) {

@@ -111,7 +111,7 @@
             锚点：{{ item.entry.anchor }}
           </p>
           <p v-if="item.entry.source === 'raw'" class="mneme-warn">
-            格式未解析，已按原文保存。
+            格式未解析，已保存正文兜底；可用「新增」补录这一层。
           </p>
           <p v-if="item.entry.stale" class="mneme-warn">
             原消息已被编辑，摘要可能不再对应。

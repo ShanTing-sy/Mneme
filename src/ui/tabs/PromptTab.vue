@@ -108,7 +108,7 @@
           </select>
         </label>
         <label class="mneme-field">
-          <span>新聊天自动解析初始羁绊</span>
+          <span>生成第一条记忆时解析羁绊</span>
           <input v-model="draft.memory.autoInitBonds" type="checkbox" />
         </label>
         <label class="mneme-field">

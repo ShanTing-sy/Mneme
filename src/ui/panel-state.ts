@@ -32,6 +32,7 @@ export const panelState = reactive({
   worldbookBook: '',
   worldbookBound: false,
   worldbookConflict: '',
+  worldbookPrevious: '',
   worldbookError: '',
 });
 

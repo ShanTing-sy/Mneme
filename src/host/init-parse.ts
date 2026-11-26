@@ -1,4 +1,10 @@
-import type { Bond, MnemeState, Timeline, TimelineNode } from '../core/types.ts';
+import type {
+  Bond,
+  MnemeSettings,
+  MnemeState,
+  Timeline,
+  TimelineNode,
+} from '../core/types.ts';
 import { clamp } from '../core/bonds.ts';
 import { cloneData } from '../core/clone.ts';
 import { hashText } from '../core/hash.ts';
@@ -107,10 +113,41 @@ export function stopInitParse(): void {
 
 export function scheduleInitParse(): void {
   const settings = readSettings();
-  if (!settings.autoInitBonds && !settings.autoTimeline) return;
+  if (!settings.autoTimeline) return;
   setTimeout(() => {
-    void runInitParse({ bonds: settings.autoInitBonds, timeline: settings.autoTimeline });
+    void runInitParse({ bonds: false, timeline: true });
   }, 1800);
+}
+
+/** 账本里还没有「非开场白、非手动」的普通条目，也没有已封卷宗。 */
+export function isFirstRegularMemory(state: MnemeState): boolean {
+  if (state.volumes.length > 0) return false;
+  const openingId = state.opening?.entryId ?? '';
+  return state.entries.every((entry) => entry.id === openingId);
+}
+
+/**
+ * 第一条普通记忆落账时，按设置补全角色羁绊。
+ * previous 必须是落账前的 state；已有羁绊只补缺失角色，不覆盖。
+ */
+export function maybeScheduleBondsOnFirstMemory(
+  previous: MnemeState,
+  settings: MnemeSettings,
+): void {
+  if (!settings.autoInitBonds) return;
+  if (Object.keys(previous.bonds).length > 0) return;
+  if (!isFirstRegularMemory(previous)) return;
+
+  let attempts = 0;
+  const attempt = (): void => {
+    attempts += 1;
+    if (running) {
+      if (attempts < 10) setTimeout(attempt, 1500);
+      return;
+    }
+    void runInitParse({ bonds: true, timeline: false });
+  };
+  setTimeout(attempt, 800);
 }
 
 export async function runInitParse(options: {

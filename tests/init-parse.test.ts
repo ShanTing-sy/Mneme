@@ -49,3 +49,73 @@ test('applyParsed creates bonds and timeline nodes without overwriting existing 
   assert.equal(next.timeline?.nodes[0].id, 'n1');
   assert.equal(next.timeline?.sources.worldBooks[0], '世界A');
 });
+
+test('isFirstRegularMemory：空账本与仅开场算第一条', async () => {
+  const { isFirstRegularMemory } = await import('../src/host/init-parse.ts');
+  const { createEmptyState } = await import('../src/core/schema.ts');
+
+  const empty = createEmptyState();
+  assert.equal(isFirstRegularMemory(empty), true);
+
+  const onlyOpening = createEmptyState();
+  onlyOpening.opening = {
+    messageId: 0,
+    swipeId: 0,
+    mesHash: 'h',
+    text: '开场',
+    summary: '',
+    entryId: 'op1',
+    capturedAt: 1,
+  };
+  onlyOpening.entries.push({
+    id: 'op1',
+    messageId: 0,
+    swipeId: 0,
+    mesHash: 'h',
+    at: 1,
+    storyTime: '',
+    location: '',
+    summary: '开场',
+    characters: [],
+    result: '',
+    importance: 'normal',
+    volume: 1,
+    source: 'model',
+  });
+  assert.equal(isFirstRegularMemory(onlyOpening), true);
+});
+
+test('isFirstRegularMemory：普通条目或卷宗后不再算第一条', async () => {
+  const { isFirstRegularMemory } = await import('../src/host/init-parse.ts');
+  const { createEmptyState } = await import('../src/core/schema.ts');
+
+  const withEntry = createEmptyState();
+  withEntry.entries.push({
+    id: 'e1',
+    messageId: 1,
+    swipeId: 0,
+    mesHash: 'h1',
+    at: 1,
+    storyTime: '',
+    location: '',
+    summary: '第一条',
+    characters: [],
+    result: '',
+    importance: 'normal',
+    volume: 1,
+    source: 'model',
+  });
+  assert.equal(isFirstRegularMemory(withEntry), false);
+
+  const withVolume = createEmptyState();
+  withVolume.volumes.push({
+    index: 1,
+    title: '',
+    timeRange: '',
+    recap: '',
+    entries: [],
+    sealedAt: 0,
+    auto: true,
+  });
+  assert.equal(isFirstRegularMemory(withVolume), false);
+});

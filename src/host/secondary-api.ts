@@ -16,6 +16,7 @@ export interface ProfileOption {
   name: string;
   model: string;
   apiUrl: string;
+  hasSecret: boolean;
 }
 
 export interface CallOptions {
@@ -45,23 +46,114 @@ class SecondaryApiError extends Error {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * 列出酒馆连接配置。
+ *
+ * 优先读 connectionManager.profiles —— 这是 Hermes「API 管理」用的同一份全量列表；
+ * getSupportedProfiles() 只作为连接管理器不可用时的兜底。
+ */
 export function listProfiles(): ProfileOption[] {
   const ctx = getCtx();
-  const service = ctx?.ConnectionManagerRequestService;
-  if (!service?.getSupportedProfiles) return [];
-  try {
-    const profiles = service.getSupportedProfiles();
-    if (!Array.isArray(profiles)) return [];
-    return profiles.map((profile: any) => ({
+  const cm = ctx?.extensionSettings?.connectionManager;
+  let profiles: any[] = Array.isArray(cm?.profiles) ? cm.profiles : [];
+
+  if (profiles.length === 0) {
+    const service = ctx?.ConnectionManagerRequestService;
+    try {
+      const supported = service?.getSupportedProfiles?.();
+      if (Array.isArray(supported)) profiles = supported;
+    } catch (error) {
+      console.warn('[Mneme] 读取酒馆连接配置失败', error);
+      return [];
+    }
+  }
+
+  return profiles
+    .map((profile: any) => ({
       id: String(profile?.id ?? ''),
       name: String(profile?.name ?? profile?.id ?? '未命名配置'),
       model: String(profile?.model ?? ''),
       apiUrl: String(profile?.['api-url'] ?? ''),
-    }));
-  } catch (error) {
-    console.warn('[Mneme] 读取酒馆连接配置失败', error);
-    return [];
+      hasSecret: !!profile?.['secret-id'],
+    }))
+    .filter((profile) => profile.id);
+}
+
+/** 酒馆连接管理器当前选中的配置 id。 */
+export function selectedProfileId(): string {
+  const ctx = getCtx();
+  const id = ctx?.extensionSettings?.connectionManager?.selectedProfile;
+  return typeof id === 'string' ? id : '';
+}
+
+/** 通过酒馆服务端拉取某条连接配置的模型列表（与 Hermes「拉取模型」同源）。 */
+export async function fetchProfileModels(profileId: string): Promise<string[]> {
+  const id = profileId.trim();
+  if (!id) throw new Error('请先选择酒馆连接配置');
+
+  const ctx = getCtx();
+  const profiles = ctx?.extensionSettings?.connectionManager?.profiles;
+  const profile = Array.isArray(profiles)
+    ? profiles.find((item: any) => item?.id === id)
+    : null;
+  if (!profile) throw new Error('连接配置不存在');
+
+  const api = typeof profile.api === 'string' && profile.api ? profile.api : 'custom';
+  const body: Record<string, unknown> = {
+    chat_completion_source: api,
+    secret_id: profile['secret-id'] ?? '',
+  };
+  if (api === 'custom') {
+    body.custom_url = profile['api-url'] ?? '';
+    body.custom_include_headers = profile['custom_include_headers'] ?? '';
   }
+
+  const proxies = ctx?.extensionSettings?.proxies;
+  if (profile.proxy && profile.proxy !== 'None' && Array.isArray(proxies)) {
+    const proxy = proxies.find((item: any) => item?.name === profile.proxy);
+    if (proxy?.url) {
+      body.reverse_proxy = proxy.url;
+      body.proxy_password = proxy.password ?? '';
+    }
+  }
+
+  const headers = ctx?.getRequestHeaders?.() ?? {
+    'Content-Type': 'application/json',
+  };
+  const response = await fetch('/api/backends/chat-completions/status', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+  });
+
+  const text = await response.text().catch(() => '');
+  let json: unknown = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    json = null;
+  }
+
+  if (!response.ok) {
+    throw new Error(
+      `HTTP ${response.status}${text ? `：${text.slice(0, 200)}` : ''}`,
+    );
+  }
+
+  const data = json as any;
+  if (data?.error) {
+    throw new Error(
+      typeof data.error === 'string'
+        ? data.error
+        : String(data.error?.message ?? '接口返回错误'),
+    );
+  }
+
+  const models = Array.isArray(data?.data)
+    ? data.data.map((item: any) => String(item?.id ?? '')).filter(Boolean)
+    : [];
+  if (models.length === 0) throw new Error('接口没有返回模型列表');
+  return models;
 }
 
 function withTimeout(timeoutMs: number, external?: AbortSignal) {

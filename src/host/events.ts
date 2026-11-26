@@ -1,5 +1,5 @@
 import type { Delta } from '../core/types.ts';
-import { parseDelta } from '../core/parse.ts';
+import { parseDelta, rawSummary } from '../core/parse.ts';
 import { stripDelta } from '../core/strip.ts';
 import { hashText } from '../core/hash.ts';
 import { applyDelta, removeEntry } from '../core/reduce.ts';
@@ -11,10 +11,13 @@ import { getCtx } from './context.ts';
 import { store, loadFromChat, ensureStateForChat, commitState, flushState } from '../store/chat-state.ts';
 import { readSettings, reloadSettings } from '../store/ui-settings.ts';
 import { cloneData } from '../core/clone.ts';
-import { hasUsableSecondaryApi, shouldIncludeInstruction } from '../core/presets.ts';
+import { hasReadySecondaryApi } from './hermes.ts';
 import { panelState } from '../ui/panel-state.ts';
 import { setWandDot } from './wand.ts';
-import { scheduleInitParse } from './init-parse.ts';
+import {
+  maybeScheduleBondsOnFirstMemory,
+  scheduleInitParse,
+} from './init-parse.ts';
 import {
   resetOpeningRunner,
   scheduleOpeningRefine,
@@ -111,7 +114,8 @@ export function refreshInjection(): void {
   captureOpeningForChat();
 
   const settings = readSettings();
-  const includeInstruction = shouldIncludeInstruction(settings);
+  const includeInstruction =
+    settings.aiSource !== 'secondary' || !hasReadySecondaryApi(settings);
 
   if (!settings.enabled || !store.state) {
     abortSecondarySummary();
@@ -206,7 +210,7 @@ export async function onMessageReceived(messageId: number, type: string): Promis
 
   if (!parsed.ok && !parsed.block) {
     // 副 API 模式：主模型不再写 MNEME 块，交给独立请求总结
-    if (settings.aiSource === 'secondary' && hasUsableSecondaryApi(settings)) {
+    if (settings.aiSource === 'secondary' && hasReadySecondaryApi(settings)) {
       enqueueSecondarySummary(messageId, original);
       return;
     }
@@ -226,7 +230,7 @@ export async function onMessageReceived(messageId: number, type: string): Promis
     parsed.ok && parsed.delta
       ? parsed.delta
       : {
-          summary: `（原始记录）${String(parsed.inner ?? '').slice(0, 400)}`,
+          summary: `（原始记录）${rawSummary(parsed.inner ?? original)}`,
           importance: 'normal',
         };
 
@@ -251,6 +255,7 @@ export async function onMessageReceived(messageId: number, type: string): Promis
   }
 
   commitState(result.state);
+  maybeScheduleBondsOnFirstMemory(state, settings);
   refreshInjection();
   scheduleWorldbookSync(true);
   await flushState();

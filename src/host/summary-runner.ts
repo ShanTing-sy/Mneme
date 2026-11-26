@@ -1,5 +1,5 @@
 import type { Delta } from '../core/types.ts';
-import { parseDelta } from '../core/parse.ts';
+import { parseDelta, rawSummary } from '../core/parse.ts';
 import { hashText } from '../core/hash.ts';
 import { stripDelta } from '../core/strip.ts';
 import { applyDelta } from '../core/reduce.ts';
@@ -17,6 +17,7 @@ import { panelState } from '../ui/panel-state.ts';
 import { setWandDot } from './wand.ts';
 import { callSecondaryApi } from './secondary-api.ts';
 import { scheduleWorldbookSync } from './worldbook-sync.ts';
+import { maybeScheduleBondsOnFirstMemory } from './init-parse.ts';
 
 interface QueueItem {
   messageId: number;
@@ -160,7 +161,7 @@ async function pump(): Promise<void> {
           parsed.ok && parsed.delta
             ? parsed.delta
             : {
-                summary: `（副 API 原始记录）${String(raw).slice(0, 400)}`,
+                summary: `（副 API 原始记录）${rawSummary(raw)}`,
                 importance: 'normal',
               };
 
@@ -196,6 +197,9 @@ async function pump(): Promise<void> {
         }
 
         commitState(result.state);
+        if (item.mode === 'auto') {
+          maybeScheduleBondsOnFirstMemory(latestState, settings);
+        }
         notifyRefresh?.();
         scheduleWorldbookSync(true);
         await flushState();

@@ -85,13 +85,17 @@
     </label>
 
     <label class="mneme-field">
-      <span>新聊天自动解析初始羁绊</span>
+      <span>生成第一条记忆时解析羁绊</span>
       <input
         type="checkbox"
         :checked="settingsStore.autoInitBonds"
         @change="patch('autoInitBonds', checked($event))"
       />
     </label>
+    <p class="mneme-muted">
+      默认关闭；开启后第一条普通记忆落账时会补全角色卡/世界书里的角色羁绊。
+      已有羁绊不会被覆盖，只补缺失角色。
+    </p>
 
     <label class="mneme-field">
       <span>新聊天自动生成剧情线</span>
@@ -138,7 +142,11 @@
       />
     </label>
     <p class="mneme-muted">
-      世界书按「当前聊天 + 角色」自动创建并绑定为聊天世界书；与现有聊天世界书冲突时不会自动替换。
+      世界书按「当前聊天 + 角色」自动创建，并在打开聊天时自动绑定为该聊天的世界书；
+      原聊天世界书会被解除绑定（文件保留），切回扩展提示词时会自动恢复。
+    </p>
+    <p v-if="settingsStore.injectionMode !== 'worldbook'" class="mneme-muted">
+      切到「世界书」后，打开聊天会自动绑定该聊天的 Mneme 世界书。
     </p>
 
     <div v-if="settingsStore.injectionMode === 'worldbook'" class="mneme-card">
@@ -146,25 +154,18 @@
       <p class="mneme-muted">
         绑定状态：{{ panelState.worldbookBound ? '已绑定当前聊天' : '未绑定' }}
       </p>
-      <p v-if="panelState.worldbookConflict" class="mneme-warn">
-        当前聊天已绑定其他世界书「{{ panelState.worldbookConflict }}」，未自动替换。
+      <p v-if="panelState.worldbookPrevious" class="mneme-muted">
+        已自动替换原聊天世界书「{{ panelState.worldbookPrevious }}」（文件保留，可恢复）。
       </p>
       <p v-if="panelState.worldbookError" class="mneme-warn">{{ panelState.worldbookError }}</p>
       <div class="mneme-row">
         <button class="mneme-btn mneme-btn-sm" @click="syncWorldbookNow">立即同步</button>
         <button
-          v-if="panelState.worldbookConflict"
-          class="mneme-btn mneme-btn-sm"
-          @click="replaceBinding"
-        >
-          替换绑定
-        </button>
-        <button
           v-if="panelState.worldbookBound"
           class="mneme-btn mneme-btn-sm"
           @click="unbindNow"
         >
-          解除绑定
+          {{ panelState.worldbookPrevious ? '恢复原世界书' : '解除绑定' }}
         </button>
       </div>
     </div>
@@ -355,7 +356,6 @@ import { migrateState } from '../../core/migrate.ts';
 import { refreshInjection } from '../../host/events.ts';
 import {
   deactivateWorldbook,
-  forceBindWorldbook,
   scheduleWorldbookSync,
 } from '../../host/worldbook-sync.ts';
 import { panelState } from '../panel-state.ts';
@@ -418,10 +418,6 @@ function patchWorldbookPrefix(event: Event): void {
 
 function syncWorldbookNow(): void {
   scheduleWorldbookSync(true);
-}
-
-function replaceBinding(): void {
-  void forceBindWorldbook();
 }
 
 function unbindNow(): void {

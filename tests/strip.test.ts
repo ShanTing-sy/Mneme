@@ -68,3 +68,15 @@ test('safe strip keeps a malformed fence-only message intact', () => {
   assert.equal(out.text, text);
   assert.equal(out.removed, false);
 });
+
+test('剥离缺少 MNEME 结束词的块', () => {
+  const out = stripDelta('正文\n<!--MNEME {"summary":"x"} -->');
+  assert.equal(out.text, '正文');
+  assert.equal(out.removed, true);
+});
+
+test('剥离 summary 内含中文引号的块', () => {
+  const out = stripDelta('正文\n<!--MNEME {"summary":"他说“走吧”。"} MNEME-->');
+  assert.equal(out.text, '正文');
+  assert.equal(out.removed, true);
+});

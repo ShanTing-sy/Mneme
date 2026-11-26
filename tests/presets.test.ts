@@ -4,6 +4,7 @@ import {
   createPresetFromCurrent,
   defaultSummaryPrompt,
   normalizePreset,
+  normalizeSecondaryApi,
   presetSummaryLine,
   resolvePromptForApi,
   resolvePromptText,
@@ -165,4 +166,21 @@ test('副 API 接管时主模型不再收到记录要求', () => {
   settings.aiSource = 'main';
   settings.secondaryApis = [api()];
   assert.equal(shouldIncludeInstruction(settings), true);
+});
+
+test('默认提示词包含 JSON 格式护栏', () => {
+  const prompt = defaultSummaryPrompt();
+  assert.match(prompt, /不要使用英文双引号/);
+  assert.match(prompt, /只输出一行/);
+});
+
+test('旧 hermes 来源迁移为 profile', () => {
+  const api = normalizeSecondaryApi({
+    id: 'h1',
+    name: 'Hermes',
+    enabled: true,
+    source: 'hermes',
+    params: {},
+  });
+  assert.equal(api?.source, 'profile');
 });

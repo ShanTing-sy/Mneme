@@ -1,33 +1,24 @@
-const BLOCK_RE = /<!--\s*MNEME[\s\S]*?MNEME\s*-->/i;
-// 每个匹配都必须是单个代码块，不能跨块：旧正则会把第一个 json 块到后面
-// 某个含 "summary": 的块之间的正文一起吃掉。
-const FENCE_RE = /```(?:mneme|json)\s*([\s\S]*?)```/gi;
+import { findDeltaBlocks } from './delta-block.ts';
 
-function findSummaryFence(text: string): RegExpMatchArray | undefined {
-  return [...text.matchAll(FENCE_RE)].find((match) => /"summary"\s*:/.test(match[1] ?? ''));
-}
-
+/**
+ * 从正文里移除所有记忆块。
+ * 和 parse.ts 共用同一套块识别，坏块、缺结束词、被截断的块也能剥掉。
+ */
 export function stripDelta(text: string): { text: string; removed: boolean } {
+  const blocks = findDeltaBlocks(text);
+  if (blocks.length === 0) return { text, removed: false };
+
   let output = text;
-  let removed = false;
-
-  const blockMatch = output.match(BLOCK_RE);
-  if (blockMatch) {
-    output = output.replace(blockMatch[0], '');
-    removed = true;
-  } else {
-    const fenceMatch = findSummaryFence(output);
-    if (fenceMatch && fenceMatch.index !== undefined) {
-      output = output.slice(0, fenceMatch.index) + output.slice(fenceMatch.index + fenceMatch[0].length);
-      removed = true;
-    }
+  // 从后往前删，避免前面的删除影响后面的下标
+  for (const block of [...blocks].sort((a, b) => b.start - a.start)) {
+    output = output.slice(0, block.start) + output.slice(block.end);
   }
 
-  if (!removed) {
-    return { text, removed: false };
-  }
+  output = output
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 
-  output = output.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
   return { text: output, removed: true };
 }
 

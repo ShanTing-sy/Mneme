@@ -1,5 +1,36 @@
 <template>
   <div class="mneme-tab-body">
+    <details class="mneme-card mneme-hermes-guide">
+      <summary class="mneme-section-title">Hermes 联动与安装</summary>
+      <p class="mneme-entry-body">
+        <b>Hermessenge</b> 是运行时提示词注入框架：API 管理、防路由、动态调整、
+        roll 优化、判定与悬浮球。Mneme 的「酒馆连接配置」来源会列出 Hermes 中的
+        全部 API，并可直接切换模型。
+      </p>
+      <div class="mneme-hermes-status">
+        <span v-if="hermesDetected">已检测到 Hermes。</span>
+        <span v-else class="mneme-warn">未检测到 Hermes。</span>
+        <button class="mneme-btn mneme-btn-sm" @click="refreshHermes">
+          刷新状态与 API 列表
+        </button>
+      </div>
+      <p v-if="selectedProfile" class="mneme-muted">
+        酒馆当前 API：{{ selectedProfile.name }} ·
+        {{ selectedProfile.model || '未填模型' }} ·
+        {{ selectedProfile.hasSecret ? '密钥已保存' : '未设置密钥' }}。
+        密钥由酒馆保管，Mneme 直接调用，不需要导入明文。
+      </p>
+      <p class="mneme-muted">
+        安装：酒馆 → 扩展 → 安装扩展，填
+        <code>https://github.com/ShanTing-sy/hermes-dynamic</code>，安装后硬刷新
+        （Ctrl+Shift+R）。
+      </p>
+      <p class="mneme-muted">
+        使用：在下方点「新建」，默认就会选中酒馆当前 API；下拉会列出 Hermes API
+        管理里的全部配置。选中后可直接选择模型，模型下拉会读取 Hermes 已拉取的缓存。
+      </p>
+    </details>
+
     <div class="mneme-section-title">摘要生成来源</div>
     <div class="mneme-segmented">
       <button
@@ -50,7 +81,13 @@
         </span>
       </div>
       <div class="mneme-api-meta">
-        <span>{{ api.source === 'profile' ? profileName(api.profileId) : api.baseUrl || '未填端点' }}</span>
+        <span>
+          {{
+            api.source === 'profile'
+              ? profileName(api.profileId)
+              : api.baseUrl || '未填端点'
+          }}
+        </span>
         <span>模型：{{ modelOf(api) || '未填' }}</span>
         <span>{{ api.enabled ? '启用' : '停用' }}</span>
         <span>{{ api.promptId ? `提示词：${presetName(api.promptId)}` : '提示词：跟随全局' }}</span>
@@ -86,14 +123,37 @@
           <select v-model="draft.profileId" class="mneme-input" @change="onProfileChange">
             <option value="">请选择</option>
             <option v-for="profile in profiles" :key="profile.id" :value="profile.id">
-              {{ profile.name }}{{ profile.model ? ` · ${profile.model}` : '' }}
+              {{ profile.name }}{{ profile.model ? ` · ${profile.model}` : '' }}{{
+                profile.hasSecret ? ' · 密钥已保存' : ' · 未设置密钥'
+              }}
             </option>
           </select>
         </label>
         <label class="mneme-field">
-          <span>模型覆盖（可选）</span>
-          <input v-model="draft.model" class="mneme-input" placeholder="留空则沿用连接配置" />
+          <span>模型</span>
+          <select v-model="draft.model" class="mneme-input">
+            <option value="">沿用连接配置</option>
+            <option v-for="model in modelOptions(draft)" :key="model" :value="model">
+              {{ model }}
+            </option>
+          </select>
         </label>
+        <div class="mneme-row">
+          <button
+            class="mneme-btn mneme-btn-sm"
+            :disabled="fetching || !draft.profileId"
+            @click="fetchProfileModels"
+          >
+            {{ fetching ? '获取中…' : '拉取模型' }}
+          </button>
+          <span v-if="draft.availableModels.length" class="mneme-muted">
+            已获取 {{ draft.availableModels.length }} 个模型
+          </span>
+        </div>
+        <p class="mneme-muted">
+          API 密钥由酒馆「连接配置管理」保管，Mneme 直接调用，不会复制明文；
+          下拉里标「密钥已保存」的配置可以直接使用。没有地址或密钥的配置会连接失败。
+        </p>
         <p v-if="profiles.length === 0" class="mneme-muted">
           没有读到酒馆连接配置。请确认「连接配置管理」扩展已启用，或改用自定义端点。
         </p>
@@ -201,17 +261,22 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
 import type { SecondaryApiConfig } from '../../core/types.ts';
-import {
-  defaultSecondaryApiParams,
-  hasUsableSecondaryApi,
-} from '../../core/presets.ts';
+import { defaultSecondaryApiParams } from '../../core/presets.ts';
 import { settingsStore, updateSettings } from '../../store/ui-settings.ts';
+import {
+  hasReadySecondaryApi,
+  isHermesInstalled,
+  readHermesFavoriteModels,
+  readHermesModelCache,
+} from '../../host/hermes.ts';
 import { refreshInjection } from '../../host/events.ts';
 import { scheduleWorldbookSync } from '../../host/worldbook-sync.ts';
 import { cloneData } from '../../core/clone.ts';
 import {
   fetchAvailableModels,
+  fetchProfileModels as fetchProfileModelsFromHost,
   listProfiles,
+  selectedProfileId,
   testSecondaryApi,
   type ProfileOption,
 } from '../../host/secondary-api.ts';
@@ -227,10 +292,59 @@ const testMessage = ref('');
 const testOk = ref(false);
 const draft = reactive<SecondaryApiConfig>(makeApi());
 
-const usableApi = computed(() => hasUsableSecondaryApi(settingsStore));
+const usableApi = computed(() => hasReadySecondaryApi(settingsStore));
+
+const hermesDetected = ref(false);
+const hermesModels = ref<Record<string, string[]>>({});
+const hermesFavorites = ref<Record<string, string[]>>({});
+
+const selectedProfile = computed(() =>
+  profiles.value.find((profile) => profile.id === selectedProfileId()),
+);
+
+function refreshHermes(): void {
+  hermesDetected.value = isHermesInstalled();
+  hermesModels.value = readHermesModelCache();
+  hermesFavorites.value = readHermesFavoriteModels();
+  profiles.value = listProfiles();
+  profileError.value =
+    profiles.value.length === 0 ? '未读到酒馆连接配置；仍可使用自定义端点。' : '';
+}
+
+/** 模型下拉：当前值 / 连接配置模型 / Hermes 收藏 / Hermes 缓存 / 本次拉取结果。 */
+function modelOptions(api: SecondaryApiConfig): string[] {
+  const cached = hermesModels.value[api.profileId] ?? [];
+  const favorites = hermesFavorites.value[api.profileId] ?? [];
+  const fetched = api.availableModels ?? [];
+  const current = api.model.trim();
+  const profileModel =
+    profiles.value.find((profile) => profile.id === api.profileId)?.model ?? '';
+  return [
+    ...new Set(
+      [current, profileModel, ...favorites, ...cached, ...fetched].filter(Boolean),
+    ),
+  ];
+}
+
+async function fetchProfileModels(): Promise<void> {
+  if (!draft.profileId) return;
+  fetching.value = true;
+  testMessage.value = '';
+  try {
+    const models = await fetchProfileModelsFromHost(draft.profileId);
+    draft.availableModels = models;
+    testOk.value = true;
+    testMessage.value = `获取到 ${models.length} 个模型。`;
+  } catch (error: any) {
+    testOk.value = false;
+    testMessage.value = String(error?.message ?? error);
+  } finally {
+    fetching.value = false;
+  }
+}
 
 onMounted(() => {
-  profiles.value = listProfiles();
+  refreshHermes();
   if (profiles.value.length === 0) {
     profileError.value = '未读到酒馆连接配置；仍可使用自定义端点。';
   }
@@ -268,6 +382,22 @@ function edit(api: SecondaryApiConfig): void {
 
 function newDraft(): void {
   const api = makeApi();
+
+  // 有连接配置时默认从「酒馆连接配置」开始，并优先选中酒馆当前 API。
+  if (profiles.value.length > 0) {
+    const currentId = selectedProfileId();
+    const preferred =
+      profiles.value.find(
+        (profile) => profile.id === currentId && profile.hasSecret,
+      ) ??
+      profiles.value.find((profile) => profile.hasSecret) ??
+      profiles.value[0];
+    api.source = 'profile';
+    api.profileId = preferred.id;
+    api.model = preferred.model;
+    api.availableModels = preferred.model ? [preferred.model] : [];
+  }
+
   editingId.value = api.id;
   isNew.value = true;
   testMessage.value = '';
@@ -299,13 +429,18 @@ function modelOf(api: SecondaryApiConfig): string {
 function onSourceChange(): void {
   if (draft.source === 'profile' && !draft.profileId && profiles.value[0]) {
     draft.profileId = profiles.value[0].id;
-    if (!draft.model) draft.model = profiles.value[0].model;
+    draft.model = profiles.value[0].model;
+    draft.availableModels = profiles.value[0].model
+      ? [profiles.value[0].model]
+      : [];
   }
 }
 
 function onProfileChange(): void {
   const profile = profiles.value.find((item) => item.id === draft.profileId);
-  if (profile && !draft.model) draft.model = profile.model;
+  if (!profile) return;
+  draft.model = profile.model || '';
+  draft.availableModels = profile.model ? [profile.model] : [];
 }
 
 function refreshApiSettings(): void {

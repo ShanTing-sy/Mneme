@@ -1,5 +1,10 @@
 import type { Bond, Item, MemoryEntry, MnemeSettings, MnemeState } from './types.ts';
-import { bondAcquaintanceText, bondScore, bondTier } from './bonds.ts';
+import {
+  bondAcquaintance,
+  bondAcquaintanceText,
+  bondScore,
+  bondTier,
+} from './bonds.ts';
 import { buildRecordInstruction, renderEntryLine } from './inject.ts';
 import { resolveOpeningText } from './opening.ts';
 
@@ -30,8 +35,11 @@ export const WORLDBOOK_ENTRY_LABELS: WorldbookEntryLabel[] = [
   { key: 'permanent', label: '永久记忆' },
   { key: 'items', label: '永久物品' },
   { key: 'acquaintance', label: '相处经历' },
-  { key: 'impressions', label: '角色印象' },
+  { key: 'impressions', label: '羁绊' },
 ];
+
+/** 旧版「角色印象」条目：同步时直接删除，不再只禁用。 */
+const LEGACY_IMPRESSION_COMMENT = 'Mneme·角色印象';
 
 const LABEL_BY_KEY = new Map(WORLDBOOK_ENTRY_LABELS.map((item) => [item.key, item.label]));
 
@@ -130,6 +138,44 @@ export function buildWorldbookBookName(
   return `${head}·${name}·${chat}`.slice(0, 120);
 }
 
+/** 聊天元数据里记住被替换掉的原聊天世界书。 */
+export const CHAT_PREVIOUS_WORLD_KEY = 'mneme_previous_world';
+
+/**
+ * 决定这次同步应该把聊天世界书绑到哪本，以及要记住的原聊天世界书。
+ * 如果原绑定本身也是 Mneme 的书，不把它当成「用户的世界书」。
+ */
+export function planChatBinding(
+  current: string,
+  bookName: string,
+  managedPrefix: string,
+  existingPrevious = '',
+): { worldInfo: string; previous: string } {
+  if (current === bookName) {
+    return { worldInfo: bookName, previous: existingPrevious };
+  }
+
+  const previous =
+    existingPrevious ||
+    (managedPrefix && current.startsWith(managedPrefix) ? '' : current);
+
+  return { worldInfo: bookName, previous };
+}
+
+/** 切回提示词模式/解除绑定时，恢复原聊天世界书。 */
+export function planChatUnbinding(
+  current: string,
+  bookName: string,
+  managedPrefix: string,
+  existingPrevious = '',
+): { worldInfo: string | null; previous: string } {
+  const mine =
+    current === bookName || (!!managedPrefix && current.startsWith(managedPrefix));
+
+  if (!mine) return { worldInfo: current || null, previous: existingPrevious };
+  return { worldInfo: existingPrevious || null, previous: '' };
+}
+
 export function bookMatchesBinding(data: any, binding: WorldbookBinding): boolean {
   if (!data || typeof data !== 'object') return true;
   const meta = data.mneme;
@@ -224,13 +270,25 @@ function renderItemLine(item: Item): string {
 function renderBondLine(bond: Bond): string {
   const score = bondScore(bond);
   const impression = bond.impressionOverride ?? bond.impression;
-  const last = bond.events[bond.events.length - 1];
-  const change = last
-    ? `；最近：${last.text}${last.delta ? `（${last.delta > 0 ? '+' : ''}${last.delta}）` : ''}`
-    : '';
-  return `${bond.name}｜好感 ${score}（${bondTier(score).label}）｜印象：${
-    impression || '暂无'
-  }${change}`;
+  const narrative = bondAcquaintance(bond);
+  const events = bond.events
+    .slice(-10)
+    .map((event) => {
+      const delta = event.delta
+        ? `${event.delta > 0 ? '+' : ''}${event.delta} `
+        : '';
+      return `- ${delta}${event.text}`;
+    })
+    .join('\n');
+
+  const lines = [
+    `${bond.name}｜好感 ${score}（${bondTier(score).label}）｜印象：${
+      impression || '暂无'
+    }`,
+  ];
+  if (narrative) lines.push(`相处：${narrative}`);
+  if (events) lines.push(`事件：\n${events}`);
+  return lines.join('\n');
 }
 
 export function buildWorldbookEntries(
@@ -325,7 +383,7 @@ export function buildWorldbookEntries(
     },
     {
       key: 'impressions',
-      content: bonds.map(renderBondLine).join('\n'),
+      content: bonds.map(renderBondLine).join('\n\n'),
       constant: false,
       keys: [...bondKeys].slice(0, 24),
       order: 70,
@@ -416,6 +474,10 @@ export function buildWorldbookData(
 
   for (const [comment, entryUid] of byComment) {
     if (!isManagedComment(comment) || desiredComments.has(comment)) continue;
+    if (comment === LEGACY_IMPRESSION_COMMENT) {
+      delete entries[entryUid];
+      continue;
+    }
     const entry = entries[entryUid];
     if (entry) entry.disable = true;
   }

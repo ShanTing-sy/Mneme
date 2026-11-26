@@ -15,15 +15,16 @@ export function defaultSummaryPrompt(): string {
   return [
     '在正文结束后，另起一行输出一个 HTML 注释块，且只输出这一个块：',
     '<!--MNEME',
-    '{"summary":"…","storyTime":"…","location":"…","characters":[],"importance":"normal|major|permanent","bonds":[],"items":[]}',
+    '{"summary":"…","importance":"normal"}',
     'MNEME-->',
     '- summary：一段紧凑流畅的话，客观记录本轮发生了什么，**把结果也写进这段话里**，25–60 字；不要单独输出 result 字段。',
+    '- summary 内不要使用英文双引号 "；需要引用时用「」。整个 JSON 只输出一行，字符串内不要换行。',
     '- importance：只有大场面、剧情转折、“第一次”“人格改变”“强烈情绪事件”才用 major 或 permanent；普通日常一律 normal。',
     '- importance 为 normal 时，不要输出 anchor 和 characters；这两个字段只属于大场面。',
-    '- anchor：仅 major/permanent 填写，写一个具体的感知细节。',
-    '- characters：仅 major/permanent 或多人同场时填写。',
+    '- 其余字段（storyTime / location / characters / anchor / bonds / items / plot / seal）只在有变化时添加，没有变化就省略。',
     '- bonds：本轮好感变化，delta 为 -20~20 的整数；event 写触发变化的事；只有印象变化时才写 impression。',
     '- items：action 为 gain/lose/consume/change。',
+    '- 输出前检查引号与括号是否闭合；不确定时只输出 summary。',
   ].join('\n');
 }
 
@@ -156,7 +157,9 @@ export function normalizeSecondaryApi(
     id,
     name: String(obj.name ?? `副 API ${index + 1}`).trim().slice(0, 40) || `副 API ${index + 1}`,
     enabled: obj.enabled !== false,
-    source: obj.source === 'profile' ? 'profile' : 'custom',
+    // 旧版短暂的 hermes 来源迁移为 profile，用户重选一条连接配置即可。
+    source:
+      obj.source === 'profile' || obj.source === 'hermes' ? 'profile' : 'custom',
     profileId: typeof obj.profileId === 'string' ? obj.profileId : '',
     baseUrl: typeof obj.baseUrl === 'string' ? obj.baseUrl.trim() : '',
     apiKey: typeof obj.apiKey === 'string' ? obj.apiKey.trim() : '',
