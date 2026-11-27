@@ -100,7 +100,6 @@ export function initHost(retries = 40): void {
   setOpeningRefreshHandler(() => refreshInjection());
   reloadSettings();
   loadFromChat();
-  captureOpeningForChat();
   refreshInjection();
   scheduleInitParse();
 }
@@ -111,7 +110,9 @@ export function refreshInjection(): void {
 
   // 页面加载时没有聊天会导致 state 为 null；切角色后也不一定补发 CHAT_CHANGED
   ensureStateForChat();
-  captureOpeningForChat();
+  // 聊天元数据还没加载时（mneme 为 undefined），绝对不能采集开场白：
+  // 那会把空账本写回聊天，覆盖掉尚未加载的旧存档。
+  if (ctx.chatMetadata?.mneme !== undefined) captureOpeningForChat();
 
   const settings = readSettings();
   const includeInstruction =

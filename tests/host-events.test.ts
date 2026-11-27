@@ -162,3 +162,20 @@ test('切换开场白会移除旧的开场条目', async () => {
   assert.equal(ctx.chatMetadata.mneme.opening.text, '开场 B');
   assert.equal(ctx.chatMetadata.mneme.entries.length, 0);
 });
+
+test('页面初始化不会在聊天元数据未加载时覆写 mneme', async () => {
+  const { ctx } = installFakeContext();
+  const { refreshInjection, onChatChanged } = await import('../src/host/events.ts');
+  const { loadFromChat } = await import('../src/store/chat-state.ts');
+
+  loadFromChat();
+  ctx.chat.push({ mes: '开场白', is_user: false, is_system: false, swipe_id: 0 });
+
+  // 模拟聊天尚未加载：chatMetadata.mneme 还是 undefined
+  refreshInjection();
+  assert.equal(ctx.chatMetadata.mneme, undefined);
+
+  // CHAT_CHANGED 之后才允许采集
+  await onChatChanged();
+  assert.equal(ctx.chatMetadata.mneme.opening.text, '开场白');
+});
