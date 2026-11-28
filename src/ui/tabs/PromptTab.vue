@@ -31,13 +31,22 @@
     </div>
 
     <div v-if="showDefaultPrompt" class="mneme-card mneme-default-preview">
-      <p class="mneme-muted">内置默认提示词（只读，不可修改）</p>
+      <p class="mneme-muted">内置默认摘要提示词（只读，不可修改）</p>
       <textarea
         class="mneme-textarea"
         rows="10"
         readonly
         aria-readonly="true"
         :value="defaultPromptText"
+      ></textarea>
+      <hr class="mneme-divider" />
+      <p class="mneme-muted">内置默认封装提示词（只读，不可修改）</p>
+      <textarea
+        class="mneme-textarea"
+        rows="8"
+        readonly
+        aria-readonly="true"
+        :value="defaultRecapPromptText"
       ></textarea>
     </div>
 
@@ -69,15 +78,37 @@
       <div class="mneme-section-title">名称</div>
       <input v-model="draft.name" class="mneme-input" maxlength="40" placeholder="配置名称" />
 
-      <div class="mneme-section-title">提示词</div>
+      <div class="mneme-section-title">摘要提示词（可编辑）</div>
       <textarea
         v-model="draft.prompt"
         class="mneme-textarea"
         rows="10"
-        placeholder="留空则使用内置默认提示词"
+        placeholder="留空则使用内置默认摘要提示词"
       ></textarea>
       <p class="mneme-muted">
-        提示词只描述怎么记录；对话正文与记忆内容由插件自动拼装。
+        只描述怎么记录；对话正文与记忆内容由插件自动拼装。
+      </p>
+
+      <div class="mneme-section-title">内置默认摘要提示词（只读，不可修改）</div>
+      <textarea
+        class="mneme-textarea"
+        rows="8"
+        readonly
+        aria-readonly="true"
+        :value="defaultPromptText"
+      ></textarea>
+
+      <hr class="mneme-divider" />
+
+      <div class="mneme-section-title">封装 N 条提示词（可编辑，留空使用内置默认）</div>
+      <textarea
+        v-model="draft.recapPrompt"
+        class="mneme-textarea"
+        rows="8"
+        :placeholder="defaultRecapPromptText"
+      ></textarea>
+      <p class="mneme-muted">
+        重新归档一卷时使用；留空则使用内置默认封装提示词。
       </p>
 
       <details class="mneme-preset-section" open>
@@ -198,6 +229,7 @@ import {
   createPresetFromCurrent,
   defaultPresetAppearance,
   defaultPresetMemory,
+  defaultRecapPrompt,
   defaultSummaryPrompt,
   presetSummaryLine,
   resolvePromptText,
@@ -210,6 +242,7 @@ import { cloneData } from '../../core/clone.ts';
 const editingId = ref<string | null>(null);
 const showDefaultPrompt = ref(false);
 const defaultPromptText = defaultSummaryPrompt();
+const defaultRecapPromptText = defaultRecapPrompt();
 const draft = reactive<SummaryPreset>(makeBlank());
 
 function makeBlank(): SummaryPreset {
@@ -274,13 +307,18 @@ function buildDraftPreset(id: string, nameOverride?: string): SummaryPreset {
     id,
     name: (nameOverride ?? draft.name).trim().slice(0, 40) || '未命名配置',
     prompt: draft.prompt,
+    recapPrompt: draft.recapPrompt ?? '',
     memory: { ...draft.memory },
     appearance: { ...draft.appearance },
   };
 }
 
 function readCurrentSettings(): void {
+  const active = settingsStore.summaryPresets.find(
+    (preset) => preset.id === settingsStore.activePresetId,
+  );
   draft.prompt = resolvePromptText(settingsStore, null);
+  draft.recapPrompt = active?.recapPrompt ?? '';
   Object.assign(draft.memory, defaultPresetMemory(settingsStore));
   Object.assign(draft.appearance, defaultPresetAppearance(settingsStore.ui));
 }

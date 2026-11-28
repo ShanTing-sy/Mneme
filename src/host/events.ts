@@ -61,6 +61,16 @@ export function initHost(retries = 40): void {
       const state = ensureStateForChat();
       if (state?.opening && id === state.opening.messageId) {
         captureOpeningForChat();
+        return;
+      }
+      const settings = readSettings();
+      if (
+        settings.enabled &&
+        settings.aiSource === 'secondary' &&
+        hasReadySecondaryApi(settings)
+      ) {
+        // 切到的那条 swipe 如果带主模型记忆块，同样从正文里清掉
+        stripMainBlock(id, ctx.chat?.[id]);
       }
     });
   }
@@ -187,6 +197,67 @@ export function refreshInjection(): void {
   }
 }
 
+/**
+ * 副 API 模式：主模型不该写 MNEME 块。
+ * 如果写了，就从 mes 与当前 swipe 里删掉，重绘并保存，返回清理后的正文。
+ */
+function stripMainBlock(messageId: number, message: any): string {
+  const original = String(message?.mes ?? '');
+  if (!message || !original) return original;
+
+  const parsed = parseDelta(original);
+  if (!parsed.block) return original;
+
+  const stripped = stripDelta(original).text;
+  message.mes = stripped;
+
+  const swipeId = Number.isInteger(message.swipe_id) ? Number(message.swipe_id) : 0;
+  if (
+    Array.isArray(message.swipes) &&
+    swipeId >= 0 &&
+    swipeId < message.swipes.length &&
+    typeof message.swipes[swipeId] === 'string'
+  ) {
+    message.swipes[swipeId] = stripped;
+  }
+
+  const ctx = getCtx();
+  try {
+    ctx?.updateMessageBlock?.(messageId, message);
+  } catch (error) {
+    console.warn('[Mneme] 重绘消息失败', error);
+  }
+  try {
+    void ctx?.saveChat?.();
+  } catch (error) {
+    console.warn('[Mneme] 保存清理后的消息失败', error);
+  }
+  return stripped;
+}
+
+/** 消息被编辑后，旧摘要可能不再对应；只更新指纹并标记过期。 */
+async function markEntryStale(
+  messageId: number,
+  swipeId: number,
+  text: string,
+): Promise<void> {
+  if (!store.state) return;
+  const target = store.state.entries.find(
+    (entry) => entry.messageId === messageId && entry.swipeId === swipeId,
+  );
+  if (!target) return;
+
+  const next = cloneData(store.state);
+  const entry = next.entries.find((item) => item.id === target.id);
+  if (!entry) return;
+  entry.mesHash = hashText(stripDelta(text).text);
+  entry.stale = true;
+  commitState(next);
+  refreshInjection();
+  scheduleWorldbookSync(true);
+  await flushState();
+}
+
 export async function onMessageReceived(messageId: number, type: string): Promise<void> {
   const ctx = getCtx();
   if (!ctx || !ctx.chatMetadata) return;
@@ -206,15 +277,17 @@ export async function onMessageReceived(messageId: number, type: string): Promis
   const message = ctx.chat?.[messageId];
   if (!message || message.is_user) return;
 
+  // 副 API 模式始终由副 API 总结；主模型写的块只删除、不采信。
+  if (settings.aiSource === 'secondary' && hasReadySecondaryApi(settings)) {
+    const text = stripMainBlock(messageId, message);
+    enqueueSecondarySummary(messageId, text);
+    return;
+  }
+
   const original = String(message.mes ?? '');
   const parsed = parseDelta(original);
 
   if (!parsed.ok && !parsed.block) {
-    // 副 API 模式：主模型不再写 MNEME 块，交给独立请求总结
-    if (settings.aiSource === 'secondary' && hasReadySecondaryApi(settings)) {
-      enqueueSecondarySummary(messageId, original);
-      return;
-    }
     if (settings.showMissingBadge) {
       panelState.missing += 1;
       setWandDot(true);
@@ -277,25 +350,23 @@ export async function onMessageEdited(messageId: number): Promise<void> {
 
   const settings = readSettings();
   const swipeId = Number.isInteger(message.swipe_id) ? message.swipe_id : 0;
+
+  // 副 API 模式：清掉主模型可能留下的块，并提示旧摘要可能过期。
+  if (
+    settings.enabled &&
+    settings.aiSource === 'secondary' &&
+    hasReadySecondaryApi(settings)
+  ) {
+    const text = stripMainBlock(messageId, message);
+    await markEntryStale(messageId, swipeId, text);
+    return;
+  }
+
   const parsed = parseDelta(String(message.mes ?? ''));
 
   if (!parsed.ok || !parsed.delta) {
     // 编辑后没有记忆块：保留摘要，只更新指纹并标记 stale，避免之后被误删
-    const target = store.state.entries.find(
-      (entry) => entry.messageId === messageId && entry.swipeId === swipeId,
-    );
-    if (target) {
-      const next = cloneData(store.state);
-      const entry = next.entries.find((item) => item.id === target.id);
-      if (entry) {
-        entry.mesHash = hashText(stripDelta(String(message.mes ?? '')).text);
-        entry.stale = true;
-        commitState(next);
-        refreshInjection();
-        scheduleWorldbookSync(true);
-        await flushState();
-      }
-    }
+    await markEntryStale(messageId, swipeId, String(message.mes ?? ''));
     return;
   }
 
@@ -337,6 +408,10 @@ export async function onChatChanged(): Promise<void> {
   panelState.trimmedLast = 0;
   panelState.trimmedAt = 0;
   panelState.ballDot = false;
+  panelState.rearchiveRunning = false;
+  panelState.rearchiveIndex = null;
+  panelState.rearchiveStage = '';
+  panelState.rearchiveError = '';
   loadFromChat();
   captureOpeningForChat();
   refreshInjection();

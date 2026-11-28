@@ -124,6 +124,35 @@ test('placeBackfilledEntry 插入旧卷并重算复盘', () => {
   assert.equal(state.volumes[0].auto, true);
 });
 
+test('补录进旧卷时同步补进留存副本', () => {
+  const state = createEmptyState();
+  state.stats.sealedVolumes = 1;
+  const oldVolume = {
+    index: 1,
+    title: '旧卷',
+    timeRange: '旧时间',
+    recap: '旧复盘',
+    entries: [entry('v1', 1), entry('v3', 3)],
+    sealedAt: 0,
+    auto: false,
+  };
+  state.volumes.push(oldVolume);
+  state.retention.push({
+    ...oldVolume,
+    entries: oldVolume.entries.map((item) => ({ ...item })),
+  });
+  state.entries.push(entry('new', 2));
+
+  placeBackfilledEntry(state, 'new', 2);
+
+  assert.deepEqual(
+    state.retention[0].entries.map((item) => item.messageId),
+    [1, 2, 3],
+  );
+  assert.equal(state.retention[0].entries[1].summary, '摘要new');
+  assert.notEqual(state.retention[0].entries[1], state.volumes[0].entries[1]);
+});
+
 test('placeBackfilledEntry 当前卷满员自动封卷', () => {
   const state = createEmptyState();
   state.entries.push(entry('c1', 1), entry('c2', 2), entry('new', 3));

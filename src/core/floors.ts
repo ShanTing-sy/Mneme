@@ -1,6 +1,7 @@
 import type { MemoryEntry, MnemeState } from './types.ts';
 import { hashText } from './hash.ts';
 import { stripDelta } from './strip.ts';
+import { cloneData } from './clone.ts';
 import { deriveTimeRange, mechanicalRecap, sealVolume } from './seal.ts';
 
 export interface FloorChatMessage {
@@ -160,6 +161,13 @@ export function placeBackfilledEntry(
       volume.recap = mechanicalRecap(volume.entries);
       volume.timeRange = deriveTimeRange(volume.entries) || volume.timeRange;
       volume.auto = true;
+
+      // 补录也补进留存副本，保证重新归档时拿到的是完整条目。
+      const archived = state.retention?.find((item) => item.index === volume.index);
+      if (archived && !archived.entries.some((item) => item.id === entry.id)) {
+        insertEntryByFloor(archived.entries, cloneData(entry));
+        archived.timeRange = deriveTimeRange(archived.entries) || archived.timeRange;
+      }
       return;
     }
   }

@@ -28,6 +28,19 @@ export function defaultSummaryPrompt(): string {
   ].join('\n');
 }
 
+/** 重新归档一卷时使用的内置封装提示词。 */
+export function defaultRecapPrompt(): string {
+  return [
+    '你是 Mneme 的卷宗归档助手。',
+    '下面会给你一卷完整记忆条目，请把它们重新整理成一段用于长期注入的卷宗复盘。',
+    '- 只输出一段纯文本复盘，不要 JSON、注释块、标题或列表。',
+    '- 长度 150–200 个汉字。',
+    '- 按时间顺序概括这一卷的主要事件、冲突与转折、人物关系变化、关键道具或伏笔。',
+    '- 保留具体的情节结果，不要逐条复述，也不要评价。',
+    '- 不要使用英文双引号；需要引用时用「」。',
+  ].join('\n');
+}
+
 export function defaultSecondaryPreamble(): string {
   return [
     '你是 Mneme 的记忆记录助手。阅读对话，严格执行下面的记录要求。',
@@ -84,6 +97,7 @@ export function createPresetFromCurrent(
     id,
     name: String(name || '新配置').slice(0, 40),
     prompt: '',
+    recapPrompt: '',
     memory: defaultPresetMemory(settings),
     appearance: defaultPresetAppearance(settings.ui),
   };
@@ -107,6 +121,7 @@ export function normalizePreset(
     id,
     name: String(obj.name ?? '未命名配置').trim().slice(0, 40) || '未命名配置',
     prompt: typeof obj.prompt === 'string' ? obj.prompt : '',
+    recapPrompt: typeof obj.recapPrompt === 'string' ? obj.recapPrompt : '',
     memory: {
       volumeSize: clampInt(mem.volumeSize, 5, 30, fallbackMem.volumeSize),
       tokenBudget: clampInt(mem.tokenBudget, 200, 200000, fallbackMem.tokenBudget),
@@ -217,6 +232,16 @@ export function resolvePromptForApi(
   api: SecondaryApiConfig,
 ): string {
   return resolvePromptText(settings, api.promptId);
+}
+
+/**
+ * 重新归档使用「当前生效配置」的封装提示词；留空落回内置默认。
+ * 不跟随旧版 summaryPrompt，也不看副 API 单独绑定的摘要配置。
+ */
+export function resolveRecapPrompt(settings: MnemeSettings): string {
+  const active = resolvePreset(settings);
+  const text = (active?.recapPrompt ?? '').trim();
+  return text || defaultRecapPrompt();
 }
 
 export function getActiveSecondaryApi(settings: MnemeSettings): SecondaryApiConfig | null {

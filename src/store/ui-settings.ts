@@ -11,6 +11,7 @@ const DEFAULTS: MnemeSettings = {
   settingsVersion: 0,
   enabled: true,
   volumeSize: 10,
+  retentionGroupSize: 0,
   majorRetentionVolumes: 2,
   tokenBudget: 2000,
   keepRecentTurns: 10,
@@ -106,6 +107,10 @@ export function mergeSettings(
     ui: { ...base.ui, ...((patch?.ui as Partial<MnemeSettings['ui']>) ?? {}) },
   };
   merged.volumeSize = Math.min(30, Math.max(5, Math.round(Number(merged.volumeSize) || 10)));
+  merged.retentionGroupSize = Math.min(
+    50,
+    Math.max(0, Math.round(Number(merged.retentionGroupSize) || 0)),
+  );
   merged.majorRetentionVolumes = Math.max(
     0,
     Math.round(Number(merged.majorRetentionVolumes) || 0),

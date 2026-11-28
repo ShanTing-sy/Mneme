@@ -112,6 +112,8 @@ export interface MnemeState {
   version: 1;
   entries: MemoryEntry[];
   volumes: Volume[];
+  /** 封卷时原样留存的完整条目，不压缩、不参与注入。 */
+  retention: Volume[];
   bonds: Record<string, Bond>;
   items: Item[];
   timeline: Timeline | null;
@@ -176,6 +178,8 @@ export interface SummaryPreset {
   id: string;
   name: string;
   prompt: string;
+  /** 重新归档一卷时使用的提示词；空字符串表示使用内置默认封装提示词。 */
+  recapPrompt: string;
   memory: PresetMemory;
   appearance: PresetAppearance;
 }
@@ -213,6 +217,8 @@ export interface MnemeSettings {
   settingsVersion?: number;
   enabled: boolean;
   volumeSize: number;
+  /** 留存档案每组折叠多少卷；0 表示跟随 volumeSize。 */
+  retentionGroupSize: number;
   majorRetentionVolumes: number;
   tokenBudget: number;
   keepRecentTurns: number;

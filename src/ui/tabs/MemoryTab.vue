@@ -1,5 +1,28 @@
 <template>
   <div class="mneme-tab-body">
+    <div class="mneme-row mneme-source-row">
+      <div class="mneme-section-title">摘要来源</div>
+      <div class="mneme-segmented mneme-segmented-sm">
+        <button
+          class="mneme-seg"
+          :class="{ active: settingsStore.aiSource === 'main' }"
+          @click="setSource('main')"
+        >
+          主模型
+        </button>
+        <button
+          class="mneme-seg"
+          :class="{ active: settingsStore.aiSource === 'secondary' }"
+          @click="setSource('secondary')"
+        >
+          副 API
+        </button>
+      </div>
+    </div>
+    <p v-if="settingsStore.aiSource === 'secondary' && !canUseSecondary" class="mneme-warn">
+      当前没有启用中的副 API，插件会临时退回主模型写记录。
+    </p>
+
     <div class="mneme-row">
       <input v-model="query" class="mneme-input" placeholder="搜索摘要、地点、时间" />
       <button class="mneme-btn mneme-btn-sm" @click="panelState.addMemoryOpen = true">新增</button>
@@ -13,6 +36,10 @@
       <span v-if="panelState.summaryQueue"> · 排队 {{ panelState.summaryQueue }}</span>
     </p>
     <p v-if="panelState.summaryError" class="mneme-warn">{{ panelState.summaryError }}</p>
+    <p v-if="panelState.rearchiveRunning" class="mneme-muted">
+      重新归档中 · {{ panelState.rearchiveStage }}
+    </p>
+    <p v-if="panelState.rearchiveError" class="mneme-warn">{{ panelState.rearchiveError }}</p>
 
     <p v-if="openingStatus" class="mneme-muted">
       {{ openingStatus }}
@@ -130,12 +157,61 @@
             >【{{ volume.timeRange }}】</span
           ><span v-if="volume.auto" class="mneme-warn">（自动归档）</span>
         </summary>
-        <p class="mneme-entry-body">{{ volume.recap }}</p>
+        <div class="mneme-volume-recap">
+          <button
+            class="mneme-link mneme-rearchive"
+            :disabled="!canUseSecondary || panelState.rearchiveRunning"
+            :title="
+              !canUseSecondary
+                ? '需要先配置并启用副 API'
+                : panelState.rearchiveRunning
+                  ? '正在重新归档'
+                  : '使用副 API 重新归档这一卷'
+            "
+            @click.prevent.stop="rearchive(volume)"
+          >
+            重新归档
+          </button>
+          <p class="mneme-entry-body">{{ volume.recap }}</p>
+        </div>
         <details v-if="volume.entries.length" class="mneme-volume-entries">
           <summary>本卷 {{ volume.entries.length }} 条记录</summary>
           <p v-for="entry in volume.entries" :key="entry.id" class="mneme-muted">
             · {{ floorLabel(entry) }} · {{ entry.summary }}
           </p>
+        </details>
+      </details>
+
+      <details class="mneme-retention-section">
+        <summary class="mneme-section-title mneme-retention-summary">
+          留存档案 · {{ retentionVolumes.length }} 卷
+        </summary>
+        <div v-if="retentionVolumes.length === 0" class="mneme-empty">
+          封卷后会自动保存完整条目副本，不参与注入。
+        </div>
+        <details
+          v-for="group in retentionGroups"
+          :key="group.key"
+          class="mneme-volume"
+        >
+          <summary>
+            第 {{ group.from }}–{{ group.to }} 卷 · 共 {{ group.volumes.length }} 卷
+          </summary>
+          <details
+            v-for="volume in group.volumes"
+            :key="volume.index"
+            class="mneme-volume-entries"
+          >
+            <summary>
+              第{{ volume.index }}卷 · 【{{ volume.title }}】<span v-if="volume.timeRange"
+                >【{{ volume.timeRange }}】</span
+              >
+            </summary>
+            <p v-for="entry in volume.entries" :key="entry.id" class="mneme-muted">
+              · {{ floorLabel(entry) }} · {{ importanceLabel(entry.importance) }} ·
+              {{ entry.summary }}
+            </p>
+          </details>
         </details>
       </details>
     </template>
@@ -144,20 +220,73 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
-import type { Importance, MemoryEntry } from '../../core/types.ts';
+import type { Importance, MemoryEntry, Volume } from '../../core/types.ts';
 import { entryFloorLabel } from '../../core/floors.ts';
 import { removeEntry } from '../../core/reduce.ts';
 import { cloneData } from '../../core/clone.ts';
 import { store, commitState, flushState } from '../../store/chat-state.ts';
-import { settingsStore } from '../../store/ui-settings.ts';
+import { settingsStore, updateSettings } from '../../store/ui-settings.ts';
 import { getActiveSecondaryApi } from '../../core/presets.ts';
 import { refreshInjection } from '../../host/events.ts';
 import { retryOpeningRefine } from '../../host/opening-runner.ts';
+import { rearchiveVolume } from '../../host/rearchive.ts';
+import { scheduleWorldbookSync } from '../../host/worldbook-sync.ts';
 import { panelState } from '../panel-state.ts';
 
 const state = computed(() => store.state);
 const volumeSize = computed(() => settingsStore.volumeSize);
 const query = ref('');
+
+const canUseSecondary = computed(() => getActiveSecondaryApi(settingsStore) !== null);
+
+const retentionVolumes = computed<Volume[]>(() => {
+  const list = state.value?.retention ?? state.value?.volumes ?? [];
+  return list.slice().sort((a, b) => a.index - b.index);
+});
+
+const retentionGroups = computed(() => {
+  const size = Math.max(
+    1,
+    settingsStore.retentionGroupSize > 0
+      ? settingsStore.retentionGroupSize
+      : volumeSize.value,
+  );
+  const list = retentionVolumes.value;
+  const groups: Array<{ key: string; from: number; to: number; volumes: Volume[] }> = [];
+  for (let index = 0; index < list.length; index += size) {
+    const volumes = list.slice(index, index + size);
+    const first = volumes[0];
+    const last = volumes[volumes.length - 1];
+    if (!first || !last) continue;
+    groups.push({
+      key: `${first.index}-${last.index}`,
+      from: first.index,
+      to: last.index,
+      volumes,
+    });
+  }
+  return groups.reverse();
+});
+
+function setSource(source: 'main' | 'secondary'): void {
+  if (settingsStore.aiSource === source) return;
+  updateSettings({ aiSource: source });
+  refreshInjection();
+  scheduleWorldbookSync(true);
+}
+
+async function rearchive(volume: Volume): Promise<void> {
+  if (!canUseSecondary.value || panelState.rearchiveRunning) return;
+  if (
+    !window.confirm(
+      `使用副 API 重新归档第 ${volume.index} 卷？将消耗一次副 API 请求。`,
+    )
+  ) {
+    return;
+  }
+  panelState.rearchiveError = '';
+  await rearchiveVolume(volume.index);
+}
 
 const editingId = ref('');
 const draftEdit = reactive({

@@ -14,6 +14,7 @@ export type WorldbookEntryKey =
   | 'opening'
   | 'instruction'
   | 'long'
+  | 'retention'
   | 'short'
   | 'major'
   | 'permanent'
@@ -30,6 +31,7 @@ export const WORLDBOOK_ENTRY_LABELS: WorldbookEntryLabel[] = [
   { key: 'opening', label: '开场' },
   { key: 'instruction', label: '记录要求' },
   { key: 'long', label: '长期记忆' },
+  { key: 'retention', label: '留存档案' },
   { key: 'short', label: '短期记忆' },
   { key: 'major', label: '重要记忆' },
   { key: 'permanent', label: '永久记忆' },
@@ -50,6 +52,10 @@ export interface DesiredWorldbookEntry {
   constant: boolean;
   keys: string[];
   order: number;
+  /** 新建时默认禁用（留存档案用）。 */
+  defaultDisabled?: boolean;
+  /** 已存在时保留用户在酒馆里改过的启用状态。 */
+  preserveDisabled?: boolean;
 }
 
 export interface WorldbookBinding {
@@ -107,6 +113,8 @@ interface EntryDraft {
   constant: boolean;
   keys: string[];
   order: number;
+  defaultDisabled?: boolean;
+  preserveDisabled?: boolean;
 }
 
 export function entryComment(key: WorldbookEntryKey): string {
@@ -263,6 +271,26 @@ function renderVolumeLines(state: MnemeState): string {
     .join('\n');
 }
 
+/** 留存档案：完整条目原样输出，不压缩。 */
+function renderRetentionLines(state: MnemeState): string {
+  const source = state.retention?.length ? state.retention : state.volumes;
+  return source
+    .slice()
+    .sort((a, b) => a.index - b.index)
+    .filter((volume) => volume.entries.length > 0)
+    .map((volume) => {
+      const range = volume.timeRange ? `【${volume.timeRange}】` : '';
+      const head = `第${volume.index}卷·【${volume.title || '未命名'}】${range}`;
+      const lines = volume.entries
+        .slice()
+        .sort((a, b) => a.messageId - b.messageId)
+        .map((entry) => `- ${renderEntryLine(entry)}`)
+        .join('\n');
+      return `${head}\n${lines}`;
+    })
+    .join('\n\n');
+}
+
 function renderItemLine(item: Item): string {
   return `${item.name}（来源：${item.source || '未知'}；作用：${item.effect || '未知'}）`;
 }
@@ -347,6 +375,15 @@ export function buildWorldbookEntries(
       order: 20,
     },
     {
+      key: 'retention',
+      content: renderRetentionLines(state),
+      constant: true,
+      keys: [],
+      order: 25,
+      defaultDisabled: true,
+      preserveDisabled: true,
+    },
+    {
       key: 'short',
       content: normalEntries.map(renderEntryLine).join('\n'),
       constant: true,
@@ -397,6 +434,8 @@ export function buildWorldbookEntries(
     constant: draft.constant,
     keys: draft.keys.filter(Boolean),
     order: draft.order,
+    defaultDisabled: draft.defaultDisabled,
+    preserveDisabled: draft.preserveDisabled,
   }));
 }
 
@@ -453,6 +492,11 @@ export function buildWorldbookData(
       uid: Number(targetUid),
       ...structuredClone(WORLDBOOK_ENTRY_DEFAULTS),
     };
+    // 留存档案默认关闭；用户手动开启/关闭后，后续同步保留其选择。
+    const inheritedDisabled = existingUid
+      ? base?.disable === true
+      : item.defaultDisabled === true;
+    const disable = !hasContent || (item.preserveDisabled === true ? inheritedDisabled : false);
 
     entries[targetUid] = {
       ...base,
@@ -466,7 +510,7 @@ export function buildWorldbookData(
       selectiveLogic: 0,
       order: item.order,
       position: 0,
-      disable: !hasContent,
+      disable,
       probability: 100,
       useProbability: true,
     };

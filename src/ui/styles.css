@@ -191,11 +191,48 @@
   gap: 6px;
 }
 
+.mneme-divider {
+  margin: 12px 0;
+  border: none;
+  border-top: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.14));
+}
+
 .mneme-section-title {
   margin-top: 6px;
   font-size: 12px;
   letter-spacing: 0.08em;
   opacity: 0.65;
+}
+
+.mneme-source-row {
+  justify-content: space-between;
+  margin-top: 6px;
+}
+
+.mneme-source-row .mneme-section-title {
+  margin-top: 0;
+}
+
+.mneme-retention-summary {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.mneme-retention-summary::-webkit-details-marker {
+  display: none;
+}
+
+.mneme-retention-summary::before {
+  content: '▸';
+  font-size: 9px;
+  line-height: 1;
+}
+
+.mneme-retention-section[open] > .mneme-retention-summary::before {
+  content: '▾';
 }
 
 .mneme-entry-head {
@@ -281,6 +318,22 @@
 .mneme-volume-entries {
   margin-top: 6px;
   padding-left: 10px;
+}
+
+.mneme-volume-recap {
+  position: relative;
+}
+
+.mneme-rearchive {
+  position: absolute;
+  top: 0;
+  right: 0;
+  margin-left: 0;
+}
+
+.mneme-rearchive:disabled {
+  opacity: 0.3;
+  cursor: default;
 }
 
 .mneme-empty {
@@ -770,6 +823,20 @@
   font-family: inherit;
   font-size: 13px;
   opacity: 0.7;
+}
+
+.mneme-segmented-sm {
+  flex: 0 0 auto;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 6px;
+}
+
+.mneme-segmented-sm .mneme-seg {
+  flex: 0 0 auto;
+  padding: 3px 7px;
+  font-size: 11px;
+  border-radius: 4px;
 }
 
 .mneme-seg.active {

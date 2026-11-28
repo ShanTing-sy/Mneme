@@ -241,6 +241,25 @@ async function main() {
       '提示词',
     );
     check(
+      '摘要来源与来源按钮同一行',
+      await evaluate("!!document.querySelector('.mneme-source-row .mneme-segmented-sm')"),
+      true,
+    );
+    check(
+      '来源小按钮包含主模型与副 API',
+      await evaluate(
+        "(() => { const text = document.querySelector('.mneme-source-row')?.textContent ?? ''; return text.includes('主模型') && text.includes('副 API'); })()",
+      ),
+      true,
+    );
+    check(
+      '留存档案可折叠且默认折叠',
+      await evaluate(
+        "(() => { const node = document.querySelector('details.mneme-retention-section'); return !!node && node.open === false && node.querySelector('summary')?.textContent?.includes('留存档案'); })()",
+      ),
+      true,
+    );
+    check(
       '初始位置默认居中',
       await evaluate(
         "(() => { const r = document.querySelector('.mneme-panel').getBoundingClientRect(); return Math.abs((innerWidth - r.width) / 2 - r.left) < 2; })()",
@@ -595,8 +614,17 @@ async function main() {
     await evaluate("document.querySelector('.mneme-icon-btn[data-mneme=\"api\"]').click(); 'ok'");
     await sleep(300);
     check('副 API 面板打开', await evaluate("!!document.querySelector('.mneme-api-editor')"), true);
+    // V1.2.2 起新建副 API 默认选中酒馆连接配置；这里显式切到自定义端点再填写。
+    await evaluate(`(() => {
+      const select = document.querySelector('.mneme-api-editor select');
+      if (!select) return 'no-select';
+      select.value = 'custom';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      return 'ok';
+    })()`);
+    await sleep(200);
     check(
-      '默认来源是自定义',
+      '可以切换到自定义来源',
       await evaluate(
         "document.querySelector('.mneme-api-editor select')?.value === 'custom'",
       ),
@@ -689,6 +717,39 @@ async function main() {
         "window.__apiCalls.some((url) => url.includes('/chat/completions'))",
       ),
       true,
+    );
+
+    // V1.2.4：副 API 模式下主模型写的记忆块要被删除，且不能采信
+    const blockMessage = '她沉默片刻。\\n<!--MNEME\\n' + JSON.stringify({
+      summary: '主模型块不应被采信',
+      importance: 'major',
+    }) + '\\nMNEME-->';
+    const stripRaw = await evaluate(`(() => {
+      const ctx = window.__ctx;
+      ctx.chat.push({
+        mes: ${JSON.stringify(blockMessage)},
+        is_user: false,
+        swipe_id: 0,
+        swipes: [${JSON.stringify(blockMessage)}],
+      });
+      const id = ctx.chat.length - 1;
+      window.__handlers['message_received'][0](id, 'normal');
+      return JSON.stringify({
+        id,
+        mes: ctx.chat[id].mes,
+        swipe: ctx.chat[id].swipes[0],
+      });
+    })()`);
+    await sleep(1600);
+    const stripResult = JSON.parse(stripRaw);
+    check('副 API 模式从正文删除记忆块', stripResult.mes.includes('MNEME'), false);
+    check('副 API 模式从当前 swipe 删除记忆块', stripResult.swipe.includes('MNEME'), false);
+    check(
+      '副 API 模式不采信主模型记忆块',
+      await evaluate(
+        "(window.__ctx.chatMetadata.mneme.entries ?? []).some((e) => e.summary.includes('主模型块不应被采信'))",
+      ),
+      false,
     );
 
     // ── 世界书注入 ──
@@ -858,6 +919,23 @@ async function main() {
     if (ballMetrics.centerOffset > 1 || ballMetrics.centerGap > 1) {
       results.push('悬浮球实际位置：' + JSON.stringify(ballMetrics));
     }
+
+    // 下面的道具 / 羁绊变化走主模型 MNEME 块；先把来源切回主模型，
+    // 否则副 API 模式会按 V1.2.4 的新规则清块并忽略它。
+    await evaluate(
+      "document.querySelector('.mneme-icon-btn[data-mneme=\"api\"]')?.click(); 'ok'",
+    );
+    await sleep(300);
+    await evaluate(`(() => {
+      const main = Array.from(document.querySelectorAll('.mneme-seg')).find(
+        (button) => button.textContent.trim() === '主模型',
+      );
+      main?.click();
+      return 'ok';
+    })()`);
+    await sleep(300);
+    await evaluate("document.querySelector('.mneme-back-btn')?.click(); 'ok'");
+    await sleep(200);
 
     // 让最新一轮带上道具与羁绊，验证“本轮变化”而非历史全量
     const newFloor = await evaluate(`(() => {

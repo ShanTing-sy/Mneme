@@ -59,6 +59,21 @@
     </p>
 
     <label class="mneme-field">
+      <span>留存档案分组卷数（0 = 跟随卷大小）</span>
+      <input
+        class="mneme-input"
+        type="number"
+        min="0"
+        max="50"
+        :value="settingsStore.retentionGroupSize"
+        @change="patchNumber('retentionGroupSize', $event)"
+      />
+    </label>
+    <p class="mneme-muted">
+      留存档案保存已封卷宗的完整条目副本，不压缩、不参与注入，仅供查看和重新归档。
+    </p>
+
+    <label class="mneme-field">
       <span>重要记忆保留卷数</span>
       <input
         class="mneme-input"
@@ -372,7 +387,12 @@ function patch<K extends keyof typeof settingsStore>(key: K, value: unknown): vo
 }
 
 function patchNumber(
-  key: 'volumeSize' | 'tokenBudget' | 'majorRetentionVolumes' | 'keepRecentTurns',
+  key:
+    | 'volumeSize'
+    | 'tokenBudget'
+    | 'majorRetentionVolumes'
+    | 'keepRecentTurns'
+    | 'retentionGroupSize',
   event: Event,
 ): void {
   const value = Number((event.target as HTMLInputElement).value) || 0;
