@@ -8,7 +8,14 @@ import { reconcileState } from '../core/reconcile.ts';
 import { buildInjection } from '../core/inject.ts';
 import { stripPromptDeltas, trimGenerateData } from '../core/trim-context.ts';
 import { getCtx } from './context.ts';
-import { store, loadFromChat, ensureStateForChat, commitState, flushState } from '../store/chat-state.ts';
+import {
+  store,
+  loadFromChat,
+  ensureStateForChat,
+  commitState,
+  flushState,
+  isChatMetadataReady,
+} from '../store/chat-state.ts';
 import { readSettings, reloadSettings } from '../store/ui-settings.ts';
 import { cloneData } from '../core/clone.ts';
 import { hasReadySecondaryApi } from './hermes.ts';
@@ -120,9 +127,9 @@ export function refreshInjection(): void {
 
   // 页面加载时没有聊天会导致 state 为 null；切角色后也不一定补发 CHAT_CHANGED
   ensureStateForChat();
-  // 聊天元数据还没加载时（mneme 为 undefined），绝对不能采集开场白：
+  // 聊天元数据还没加载时，绝对不能采集开场白：
   // 那会把空账本写回聊天，覆盖掉尚未加载的旧存档。
-  if (ctx.chatMetadata?.mneme !== undefined) captureOpeningForChat();
+  if (isChatMetadataReady(ctx.chatMetadata)) captureOpeningForChat();
 
   const settings = readSettings();
   const includeInstruction =
@@ -422,6 +429,8 @@ export async function onChatChanged(): Promise<void> {
 export function captureOpeningForChat(): void {
   const ctx = getCtx();
   if (!ctx) return;
+  // 切聊天的空窗期里 chat_metadata 会被置空；此时写入等于用空账本覆盖旧存档。
+  if (!isChatMetadataReady(ctx.chatMetadata)) return;
   if (!readSettings().enabled) return;
 
   const state = ensureStateForChat();

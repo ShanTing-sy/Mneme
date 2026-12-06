@@ -211,6 +211,13 @@
 
 .mneme-source-row .mneme-section-title {
   margin-top: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.mneme-source-row .mneme-mode-toggle {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .mneme-retention-summary {

@@ -4,7 +4,7 @@ import { createEmptyState } from '../src/core/schema.ts';
 
 function installFakeContext() {
   const ctx: any = {
-    chatMetadata: {},
+    chatMetadata: { integrity: 'test' },
     extensionSettings: {},
     async saveMetadata() {
       ctx.saved = (ctx.saved ?? 0) + 1;

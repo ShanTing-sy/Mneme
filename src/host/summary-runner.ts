@@ -11,7 +11,12 @@ import {
 } from '../core/floors.ts';
 import { getActiveSecondaryApi, resolvePromptForApi } from '../core/presets.ts';
 import { getCtx } from './context.ts';
-import { ensureStateForChat, commitState, flushState } from '../store/chat-state.ts';
+import {
+  ensureStateForChat,
+  commitState,
+  flushState,
+  chatStorageKey,
+} from '../store/chat-state.ts';
 import { readSettings } from '../store/ui-settings.ts';
 import { panelState } from '../ui/panel-state.ts';
 import { setWandDot } from './wand.ts';
@@ -111,6 +116,7 @@ async function pump(): Promise<void> {
 
       const state = ensureStateForChat();
       if (!state) continue;
+      const chatKey = chatStorageKey(ctx);
 
       const message = ctx.chat?.[item.messageId];
       if (!message || message.is_user) continue;
@@ -131,7 +137,8 @@ async function pump(): Promise<void> {
       panelState.summaryRunning = true;
       panelState.summaryError = '';
       panelState.summaryStage = `${api.name} · 第 ${item.messageId + 1} 楼`;
-      abortController = new AbortController();
+      const controller = new AbortController();
+      abortController = controller;
 
       try {
         const promptText = resolvePromptForApi(settings, api);
@@ -146,9 +153,12 @@ async function pump(): Promise<void> {
           },
         );
         const raw = await callSecondaryApi(api, messages, {
-          signal: abortController.signal,
+          signal: controller.signal,
         });
-        if (abortController.signal.aborted) break;
+        if (controller.signal.aborted) break;
+
+        // 请求期间可能切了聊天：绝不能把旧聊天的摘要写进新聊天。
+        if (chatStorageKey(getCtx()) !== chatKey) break;
 
         // 请求期间消息可能被删除或编辑，落账前再校验一次
         const latestMessage = ctx.chat?.[item.messageId];
@@ -204,7 +214,7 @@ async function pump(): Promise<void> {
         scheduleWorldbookSync(true);
         await flushState();
       } catch (error: any) {
-        if (abortController?.signal.aborted) break;
+        if (controller.signal.aborted) break;
         panelState.missing += 1;
         panelState.summaryError = String(error?.message ?? error);
         setWandDot(true);

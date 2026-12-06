@@ -2,6 +2,18 @@
   <div class="mneme-tab-body">
     <div class="mneme-row mneme-source-row">
       <div class="mneme-section-title">摘要来源</div>
+      <button
+        class="mneme-btn mneme-btn-sm mneme-mode-toggle"
+        data-mneme="storage-mode"
+        :title="
+          settingsStore.injectionMode === 'worldbook'
+            ? '当前：世界书存储，点击切回插件存储'
+            : '当前：插件存储，点击切换到世界书存储'
+        "
+        @click="toggleStorageMode"
+      >
+        {{ storageModeLabel }}
+      </button>
       <div class="mneme-segmented mneme-segmented-sm">
         <button
           class="mneme-seg"
@@ -238,6 +250,18 @@ const volumeSize = computed(() => settingsStore.volumeSize);
 const query = ref('');
 
 const canUseSecondary = computed(() => getActiveSecondaryApi(settingsStore) !== null);
+
+const storageModeLabel = computed(() =>
+  settingsStore.injectionMode === 'worldbook' ? '世界书存储' : '插件存储',
+);
+
+/** 摘要来源旁的小开关：插件存储（扩展提示词）⇄ 世界书存储。 */
+function toggleStorageMode(): void {
+  const next = settingsStore.injectionMode === 'worldbook' ? 'prompt' : 'worldbook';
+  updateSettings({ injectionMode: next });
+  refreshInjection();
+  scheduleWorldbookSync(true);
+}
 
 const retentionVolumes = computed<Volume[]>(() => {
   const list = state.value?.retention ?? state.value?.volumes ?? [];

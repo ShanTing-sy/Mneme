@@ -109,6 +109,7 @@ const TimelineSchema = z.object({
 
 const MnemeStateSchema = z.object({
   version: z.literal(1),
+  updatedAt: z.number().optional(),
   entries: z.array(MemoryEntrySchema).default([]),
   volumes: z.array(VolumeSchema).default([]),
   retention: z.array(VolumeSchema).default([]),

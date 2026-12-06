@@ -7,7 +7,7 @@ function installFakeContext() {
   const ctx: any = {
     name1: 'user',
     chat: [],
-    chatMetadata: {},
+    chatMetadata: { integrity: 'test' },
     extensionSettings: {},
     characters: [{ name: '甲' }],
     characterId: 0,
@@ -171,11 +171,13 @@ test('页面初始化不会在聊天元数据未加载时覆写 mneme', async ()
   loadFromChat();
   ctx.chat.push({ mes: '开场白', is_user: false, is_system: false, swipe_id: 0 });
 
-  // 模拟聊天尚未加载：chatMetadata.mneme 还是 undefined
+  // 模拟切聊天途中：chat_metadata 被整体置空
+  ctx.chatMetadata = {};
   refreshInjection();
   assert.equal(ctx.chatMetadata.mneme, undefined);
 
-  // CHAT_CHANGED 之后才允许采集
+  // 目标聊天的元数据装载完成（有 integrity、但还没有 mneme）后，才允许采集
+  ctx.chatMetadata = { integrity: 'loaded' };
   await onChatChanged();
   assert.equal(ctx.chatMetadata.mneme.opening.text, '开场白');
 });

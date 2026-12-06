@@ -29,7 +29,7 @@ const worlds = window.__worlds;
 const ctx = {
   name1: 'user',
   chat: [],
-  chatMetadata: {},
+  chatMetadata: { integrity: 'test' },
   chatId: '测试聊天',
   getCurrentChatId: () => '测试聊天',
   extensionSettings: { mneme: { autoInitBonds: false, autoTimeline: false } },
@@ -454,7 +454,7 @@ async function main() {
 
     // 满 10 条自动封卷
     await evaluate(
-      "window.__ctx.chatMetadata.mneme = undefined; window.__ctx.chat = []; window.__handlers['chat_changed'][0](); 'reset'",
+      "localStorage.clear(); window.__ctx.chatMetadata.mneme = undefined; window.__ctx.chat = []; window.__handlers['chat_changed'][0](); 'reset'",
     );
     await sleep(400);
     for (let i = 0; i < 10; i += 1) {
@@ -484,6 +484,85 @@ async function main() {
       '封卷标记为自动归档',
       await evaluate("window.__ctx.chatMetadata.mneme.volumes[0].auto"),
       true,
+    );
+
+    // ── 切聊天丢档恢复：聊天存档里的 mneme 丢了，用本地镜像恢复 ──
+    await evaluate(
+      "window.__ctx.chatMetadata.mneme = undefined; window.__handlers['chat_changed'][0](); 'ok'",
+    );
+    await sleep(600);
+    check(
+      'mneme 存档丢失时可从本地镜像恢复已封卷宗',
+      await evaluate("window.__ctx.chatMetadata.mneme?.volumes?.length"),
+      1,
+    );
+
+    // 切聊天空窗期（chat_metadata 被整体置空）不能写回空账本
+    await evaluate(
+      "window.__savedMeta = window.__ctx.chatMetadata; window.__ctx.chatMetadata = {}; window.__handlers['chat_changed'][0](); 'ok'",
+    );
+    await sleep(400);
+    check(
+      '元数据未加载的空窗期不写入空账本',
+      await evaluate("window.__ctx.chatMetadata.mneme"),
+      undefined,
+    );
+    await evaluate(
+      "window.__ctx.chatMetadata = window.__savedMeta; window.__handlers['chat_changed'][0](); 'ok'",
+    );
+    await sleep(600);
+
+    // ── 记忆页：摘要来源旁的存储模式小按钮 ──
+    check(
+      '记忆页有存储模式切换按钮',
+      await evaluate(
+        "!!document.querySelector('[data-mneme=\"storage-mode\"]')",
+      ),
+      true,
+    );
+    check(
+      '存储模式按钮默认显示插件存储',
+      await evaluate(
+        "document.querySelector('[data-mneme=\"storage-mode\"]')?.textContent?.trim()",
+      ),
+      '插件存储',
+    );
+    check(
+      '存储模式按钮与主/副 API 切换在同一行且在左侧',
+      await evaluate(`(() => {
+        const btn = document.querySelector('[data-mneme="storage-mode"]');
+        const seg = document.querySelector('.mneme-source-row .mneme-segmented');
+        if (!btn || !seg) return false;
+        const a = btn.getBoundingClientRect();
+        const b = seg.getBoundingClientRect();
+        return Math.abs(a.top - b.top) < 4 && a.right <= b.left + 1;
+      })()`),
+      true,
+    );
+    await evaluate(
+      "document.querySelector('[data-mneme=\"storage-mode\"]').click(); 'ok'",
+    );
+    await sleep(1600);
+    check(
+      '点击后切到世界书存储',
+      await evaluate("window.__ctx.extensionSettings.mneme.injectionMode"),
+      'worldbook',
+    );
+    check(
+      '按钮文案随模式变化',
+      await evaluate(
+        "document.querySelector('[data-mneme=\"storage-mode\"]')?.textContent?.trim()",
+      ),
+      '世界书存储',
+    );
+    await evaluate(
+      "document.querySelector('[data-mneme=\"storage-mode\"]').click(); 'ok'",
+    );
+    await sleep(1600);
+    check(
+      '再次点击切回插件存储',
+      await evaluate("window.__ctx.extensionSettings.mneme.injectionMode"),
+      'prompt',
     );
 
     // ── 提示词配置：折叠 → 修改 → 保存 → 切换 ──

@@ -110,6 +110,8 @@ export interface Timeline {
 
 export interface MnemeState {
   version: 1;
+  /** 最近一次写入时间；用于本地镜像与聊天存档比较新旧。 */
+  updatedAt?: number;
   entries: MemoryEntry[];
   volumes: Volume[];
   /** 封卷时原样留存的完整条目，不压缩、不参与注入。 */

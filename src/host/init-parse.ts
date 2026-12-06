@@ -10,7 +10,13 @@ import { cloneData } from '../core/clone.ts';
 import { hashText } from '../core/hash.ts';
 import { normalizeParseResult } from '../core/parse-result.ts';
 import { getCtx } from './context.ts';
-import { store, ensureStateForChat, commitState, flushState } from '../store/chat-state.ts';
+import {
+  store,
+  ensureStateForChat,
+  commitState,
+  flushState,
+  chatStorageKey,
+} from '../store/chat-state.ts';
 import { readSettings } from '../store/ui-settings.ts';
 import { getActiveSecondaryApi } from '../core/presets.ts';
 import { panelState } from '../ui/panel-state.ts';
@@ -164,6 +170,9 @@ export async function runInitParse(options: {
   const state = ensureStateForChat();
   if (!state) return;
 
+  // 解析要跑很多秒；必须记住发起时的聊天，结束后只写回同一场聊天。
+  const chatKey = chatStorageKey(ctx);
+
   const needBonds = options.bonds && (options.force || Object.keys(state.bonds).length === 0);
   const needTimeline = options.timeline && (options.force || !state.timeline);
   if (!needBonds && !needTimeline) return;
@@ -267,7 +276,15 @@ export async function runInitParse(options: {
       throw new Error(`模型没有返回可识别的羁绊（顶层字段：${keys}）`);
     }
 
-    const next = applyParsed(state, normalized, {
+    const latestCtx = getCtx();
+    if (!latestCtx || chatStorageKey(latestCtx) !== chatKey) {
+      // 请求期间用户切走了：丢弃结果，绝不能写进另一场聊天的账本。
+      return;
+    }
+    const latest = ensureStateForChat();
+    if (!latest) return;
+
+    const next = applyParsed(latest, normalized, {
       char: context.charName,
       worldBooks: context.worldBooks,
     });
